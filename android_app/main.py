@@ -1,4 +1,5 @@
 import json
+import asyncio
 import flet as ft
 import twist_api as api
 
@@ -57,6 +58,9 @@ def main(page: ft.Page):
     )
 
     tasks_column = ft.Column(spacing=10)
+    rewards_column = ft.Column(spacing=10)
+    tasks_running = False
+    redeeming_ids = set()
 
     async def save_session():
         await page.client_storage.set_async(
@@ -133,6 +137,194 @@ def main(page: ft.Page):
 
         page.update()
 
+    def render_rewards(items):
+        rewards_column.controls.clear()
+
+        if not items:
+            rewards_column.controls.append(
+                ft.Text("لا توجد باقات متاحة حاليًا.")
+            )
+
+        for item in items:
+            cost = item.get("cost", 0)
+            affordable = item.get("can_afford", False)
+            available = item.get("available", False)
+
+            rewards_column.controls.append(
+                ft.Card(
+                    content=ft.Container(
+                        padding=12,
+                        content=ft.Column(
+                            spacing=6,
+                            controls=[
+                                ft.Text(
+                                    item.get("name", "باقة"),
+                                    weight=ft.FontWeight.BOLD,
+                                    size=15,
+                                ),
+                                ft.Text(
+                                    item.get("category", ""),
+                                    size=12,
+                                    color=ft.Colors.BLUE_300,
+                                ),
+                                ft.Text(f"التكلفة: {cost} Coins"),
+                                ft.Text(
+                                    item.get("description", ""),
+                                    size=12,
+                                ),
+                                ft.Button(
+                                    "استبدال الباقة",
+                                    disabled=not (affordable and available),
+                                    on_click=lambda e, pkg=item: on_redeem_reward(e, pkg),
+                                ),
+                            ],
+                        ),
+                    )
+                )
+            )
+
+        page.update()
+
+    async def load_rewards():
+        try:
+            data = await api.get_twist_rewards(APP_USER_ID, session)
+            render_rewards(data.get("items", []))
+            balance_text.value = f"الرصيد: {data.get('balance', 0)} Coins"
+            return True
+        except Exception as ex:
+            rewards_column.controls.clear()
+            rewards_column.controls.append(
+                ft.Text(f"تعذر تحميل الباقات: {ex}")
+            )
+            page.update()
+            return False
+
+    async def on_execute_tasks(e):
+        nonlocal tasks_running
+        if tasks_running:
+            status_text.value = "تنفيذ المهام جارٍ بالفعل، انتظر حتى ينتهي."
+            page.update()
+            return
+
+        if not session:
+            status_text.value = "سجّل الدخول أولًا."
+            page.update()
+            return
+
+        tasks_running = True
+        status_text.value = "جاري تنفيذ المهام المتاحة..."
+        page.update()
+
+        accepted = 0
+        failed = []
+        seen = set()
+
+        try:
+            tasks = await api.get_twist_tasks(APP_USER_ID, session)
+            candidates = (
+                tasks.get("new", []) + tasks.get("active", [])
+            )
+
+            for task in candidates:
+                task_id = str(task.get("id") or "").strip()
+
+                if not task_id or task_id in seen:
+                    continue
+
+                seen.add(task_id)
+
+                result = await api.execute_twist_task(
+                    APP_USER_ID,
+                    session,
+                    task_id,
+                    deep_link=task.get("deepLink"),
+                )
+
+                if result.get("ok"):
+                    accepted += 1
+                else:
+                    failed.append(
+                        f"{task.get('title', task_id)}: "
+                        f"{result.get('message', 'فشل التنفيذ')}"
+                    )
+
+                if result.get("status_code") == 429:
+                    failed.append("Twist طلب إيقاف المحاولات مؤقتًا (429).")
+                    break
+
+                await asyncio.sleep(1.5)
+
+            await refresh_dashboard()
+
+            summary = (
+                f"انتهى إرسال الطلبات: {accepted} طلبات قُبلت، "
+                f"{len(failed)} فشلت. "
+                "القبول لا يعني بالضرورة اكتمال المهمة."
+            )
+
+            if failed:
+                summary += "\n" + "\n".join(failed[:3])
+
+            status_text.value = summary
+
+        except Exception as ex:
+            status_text.value = f"حدث خطأ أثناء تنفيذ المهام: {ex}"
+
+        tasks_running = False
+        page.update()
+
+    async def on_redeem_reward(e, item):
+        if not session:
+            status_text.value = "سجّل الدخول أولًا."
+            page.update()
+            return
+
+        reward_id = str(item.get("id") or "").strip()
+        if not reward_id:
+            status_text.value = "معرّف الباقة غير موجود."
+            page.update()
+            return
+
+        if reward_id in redeeming_ids:
+            status_text.value = "طلب استبدال هذه الباقة جارٍ بالفعل."
+            page.update()
+            return
+
+        if not item.get("available") or not item.get("can_afford"):
+            status_text.value = "الباقة غير متاحة أو رصيدك غير كافٍ."
+            page.update()
+            return
+
+        redeeming_ids.add(reward_id)
+        status_text.value = f"جاري استبدال: {item.get('name', 'الباقة')}..."
+        page.update()
+
+        try:
+            result = await api.redeem_twist_reward(
+                APP_USER_ID,
+                session,
+                reward_id,
+            )
+
+            if not result.get("ok"):
+                status_text.value = (
+                    f"فشل الاستبدال: {result.get('message', 'خطأ غير معروف')}"
+                )
+            else:
+                await refresh_dashboard()
+                status_text.value = result.get(
+                    "message", "تم إرسال طلب الاستبدال."
+                )
+                if result.get("code"):
+                    status_text.value += f"\nكود الاستبدال: {result['code']}"
+
+        except Exception as ex:
+            status_text.value = f"حدث خطأ أثناء الاستبدال: {ex}"
+        finally:
+            redeeming_ids.discard(reward_id)
+
+        page.update()
+
     async def refresh_dashboard(e=None):
         status_text.value = "جاري تحديث الرصيد والمهام..."
         page.update()
@@ -143,6 +335,7 @@ def main(page: ft.Page):
 
             tasks = await api.get_twist_tasks(APP_USER_ID, session)
             render_tasks(tasks)
+            await load_rewards()
 
             status_text.value = "تم تحديث البيانات بنجاح."
 
@@ -186,24 +379,35 @@ def main(page: ft.Page):
                     str(result.get("message") or "كود التحقق غير مقبول.")
                 )
 
-            session = {
+            new_session = {
                 key: result[key]
                 for key in SESSION_FIELDS
                 if result.get(key) not in (None, "")
             }
 
-            if not any(session.get(k) for k in (
+            if not any(new_session.get(k) for k in (
                 "token", "accessToken", "refreshToken", "tgToken"
             )):
                 raise ValueError("لم تصل بيانات جلسة الدخول من Twist.")
 
-            await save_session()
-            status_text.value = "تم تسجيل الدخول وحفظ الجلسة."
-            await refresh_dashboard()
-
         except Exception as ex:
             status_text.value = f"فشل التحقق: {ex}"
             page.update()
+            return
+
+        session = new_session
+
+        try:
+            await save_session()
+        except Exception as ex:
+            status_text.value = f"تم تسجيل الدخول لكن تعذر حفظ الجلسة: {ex}"
+            page.update()
+            return
+
+        status_text.value = "تم تسجيل الدخول وحفظ الجلسة."
+        page.update()
+
+        await refresh_dashboard()
 
     async def on_logout(e):
         nonlocal session
@@ -233,13 +437,19 @@ def main(page: ft.Page):
             controls=[
                 ft.Button("تأكيد الدخول", on_click=on_verify_code),
                 ft.Button("تحديث البيانات", on_click=refresh_dashboard),
+                ft.Button("تنفيذ كل المهام", on_click=on_execute_tasks),
                 ft.OutlinedButton("خروج", on_click=on_logout),
             ],
         ),
         ft.Divider(),
         balance_text,
         status_text,
+        ft.Divider(),
+        ft.Text("المهام", size=20, weight=ft.FontWeight.BOLD),
         tasks_column,
+        ft.Divider(),
+        ft.Text("باقات الاستبدال", size=20, weight=ft.FontWeight.BOLD),
+        rewards_column,
     )
 
     async def init_app():

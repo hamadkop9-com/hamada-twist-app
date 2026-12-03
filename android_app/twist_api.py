@@ -287,6 +287,39 @@ def _build_auth_headers(session: dict) -> dict:
     return headers
 
 
+def _raise_twist_http_error(response, endpoint: str):
+    if not response.is_error:
+        return
+
+    try:
+        data = response.json()
+    except Exception:
+        data = {}
+
+    detail = ""
+    if isinstance(data, dict):
+        detail = (
+            data.get("message")
+            or data.get("error")
+            or data.get("detail")
+            or data.get("title")
+            or ""
+        )
+
+    if not detail:
+        detail = "السيرفر لم يوضح سبب الرفض."
+
+    logger.error(
+        "Twist API Error | Endpoint: %s | Status: %s",
+        endpoint,
+        response.status_code,
+    )
+    raise ValueError(
+        f"Twist رفض الطلب {endpoint} "
+        f"(HTTP {response.status_code}): {str(detail)[:250]}"
+    )
+
+
 async def get_balance(user_id: int, session: dict) -> int:
     headers = _build_auth_headers(session)
 
@@ -294,7 +327,7 @@ async def get_balance(user_id: int, session: dict) -> int:
         "loyalty/balance",
         headers=headers,
     )
-    response.raise_for_status()
+    _raise_twist_http_error(response, "loyalty/balance")
 
     data = response.json()
 
@@ -323,7 +356,7 @@ async def get_twist_tasks(user_id: int, session: dict) -> dict:
         "user/v3/loyalty/achievements",
         headers=headers,
     )
-    response.raise_for_status()
+    _raise_twist_http_error(response, "user/v3/loyalty/achievements")
     data = response.json()
 
     if not isinstance(data, dict):
@@ -481,7 +514,7 @@ async def get_twist_rewards(user_id: int, session: dict) -> dict:
         "user/v2/loyalty/packages",
         headers=headers,
     )
-    response.raise_for_status()
+    _raise_twist_http_error(response, "user/v2/loyalty/packages")
 
     data = response.json()
     if not isinstance(data, dict):
