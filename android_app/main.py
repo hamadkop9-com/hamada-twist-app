@@ -132,7 +132,7 @@ def main(page: ft.Page):
         ft.Row(
             spacing=10,
             controls=[
-                ft.ElevatedButton("إرسال الكود", on_click=on_send_code),
+                ft.Button("إرسال الكود", on_click=on_send_code),
                 ft.Expanded(child=code_input),
             ],
         ),
@@ -140,8 +140,8 @@ def main(page: ft.Page):
             spacing=10,
             wrap=True,
             controls=[
-                ft.ElevatedButton("تأكيد الدخول", on_click=on_verify_code),
-                ft.ElevatedButton("تحديث البيانات", on_click=refresh_dashboard),
+                ft.Button("تأكيد الدخول", on_click=on_verify_code),
+                ft.Button("تحديث البيانات", on_click=refresh_dashboard),
                 ft.OutlinedButton("خروج", on_click=on_logout),
             ],
         ),
