@@ -17,13 +17,18 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install Flet and dependencies
+      - name: Install Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r android_app/requirements.txt
 
       - name: Build Android APK
-        run: flet build apk android_app --project "HamadaTwist" --org com.hamada.twist
+        run: flet build apk android_app --project "HamadaTwist" --org com.hamada.twist --verbose
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
