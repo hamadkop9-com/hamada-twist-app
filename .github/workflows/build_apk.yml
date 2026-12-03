@@ -1,13 +1,15 @@
+
 name: Build Hamada Twist APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -20,21 +22,30 @@ jobs:
       - name: Install Flutter SDK
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: "3.35.7"
           channel: stable
+          cache: true
 
-      - name: Verify Flutter and PATH
+      - name: Verify Flutter SDK
         run: |
+          which flutter
           flutter --version
-          echo "$PATH"
+          flutter doctor -v
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r android_app/requirements.txt
+          pip install flet
+
+      - name: Verify Flet
+        run: |
+          flet --version
 
       - name: Build Android APK
         working-directory: android_app
-        run: flet build apk --project "HamadaTwist" --org com.hamada.twist --verbose
+        run: |
+          flet build apk --project "HamadaTwist" --org com.hamada.twist --verbose
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
