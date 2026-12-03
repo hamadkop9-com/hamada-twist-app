@@ -24,6 +24,7 @@ def main(page: ft.Page):
         text_align=ft.TextAlign.LEFT,
     )
     code_input = ft.TextField(
+        expand=True,
         label="كود التحقق (OTP)",
         keyboard_type=ft.KeyboardType.NUMBER,
         text_align=ft.TextAlign.LEFT,
@@ -133,7 +134,7 @@ def main(page: ft.Page):
             spacing=10,
             controls=[
                 ft.Button("إرسال الكود", on_click=on_send_code),
-                ft.Expanded(child=code_input),
+                code_input,
             ],
         ),
         ft.Row(
