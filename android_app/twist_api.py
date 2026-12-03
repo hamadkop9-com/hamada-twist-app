@@ -210,7 +210,28 @@ async def _post(user_id: int, endpoint: str, payload: dict):
             response.status_code,
             response.text[:500],
         )
-        response.raise_for_status()
+
+        try:
+            error_data = response.json()
+        except Exception:
+            error_data = {}
+
+        detail = ""
+        if isinstance(error_data, dict):
+            detail = (
+                error_data.get("message")
+                or error_data.get("error")
+                or error_data.get("detail")
+                or error_data.get("title")
+                or ""
+            )
+
+        if not detail:
+            detail = "السيرفر لم يوضح سبب الرفض."
+
+        raise ValueError(
+            f"Twist رفض الطلب (HTTP {response.status_code}): {str(detail)[:250]}"
+        )
 
     data = response.json()
 
