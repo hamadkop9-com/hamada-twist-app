@@ -564,6 +564,7 @@ def main(page: ft.Page):
         message = getattr(e, "message", "")
         prefix = "HAMADA:"
         if not message.startswith(prefix):
+            print(f"WEBVIEW CONSOLE: {message}", flush=True)
             return
 
         try:
@@ -671,6 +672,18 @@ def main(page: ft.Page):
         expand=True,
         bgcolor="#090016",
         on_console_message=on_web_console,
+        on_page_started=lambda e: print(
+            f"WEBVIEW PAGE STARTED: {getattr(e, 'data', '')}",
+            flush=True,
+        ),
+        on_page_ended=lambda e: print(
+            f"WEBVIEW PAGE ENDED: {getattr(e, 'data', '')}",
+            flush=True,
+        ),
+        on_web_resource_error=lambda e: print(
+            f"WEBVIEW RESOURCE ERROR: {getattr(e, 'data', '')}",
+            flush=True,
+        ),
     )
 
     page.padding = 0
