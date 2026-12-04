@@ -27,6 +27,21 @@ class RewardsController:
         self.on_completed_refresh = on_completed_refresh
         self.redeeming_ids = set()
 
+    def _open_dialog(self, dlg: ft.AlertDialog) -> None:
+        if hasattr(self.page, "open"):
+            self.page.open(dlg)
+        else:
+            self.page.dialog = dlg
+            dlg.open = True
+            self.page.update()
+
+    def _close_dialog(self, dlg: ft.AlertDialog) -> None:
+        if hasattr(self.page, "close"):
+            self.page.close(dlg)
+        else:
+            dlg.open = False
+            self.page.update()
+
     def _copy_code(self, code_val: str) -> None:
         try:
             self.page.set_clipboard(str(code_val))
@@ -124,12 +139,10 @@ class RewardsController:
         cost_label = f"{cost:,} Coins" if isinstance(cost, int) else f"{cost} Coins"
 
         def close_dlg(ev=None):
-            dlg.open = False
-            self.page.update()
+            self._close_dialog(dlg)
 
         def confirm_dlg(ev=None):
-            dlg.open = False
-            self.page.update()
+            self._close_dialog(dlg)
             self.page.run_task(self._run_confirmed, item)
 
         dlg = ft.AlertDialog(
@@ -142,6 +155,4 @@ class RewardsController:
             ],
             actions_alignment=ft.MainAxisAlignment.END,
         )
-        self.page.dialog = dlg
-        dlg.open = True
-        self.page.update()
+        self._open_dialog(dlg)
