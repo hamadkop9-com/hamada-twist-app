@@ -50,7 +50,7 @@ jobs:
         run: |
           python - << 'PY'
           from pathlib import Path
-          import shutil, subprocess
+          import os, shutil, subprocess
 
           manifest = Path("build/flutter/android/app/src/main/AndroidManifest.xml")
           assert manifest.is_file(), f"Manifest not found at {manifest}"
@@ -63,7 +63,13 @@ jobs:
               manifest.write_text(txt, encoding="utf-8")
               print("Updated AndroidManifest.xml with EnableImpeller=false")
 
-          subprocess.run(["flutter", "build", "apk", "--release"], cwd="build/flutter", check=True)
+          sp_candidates = list(Path("build").rglob("site-packages"))
+          assert sp_candidates, "site-packages not found under build/"
+          env = os.environ.copy()
+          env["SERIOUS_PYTHON_SITE_PACKAGES"] = str(sp_candidates[0].resolve())
+          print("Using SERIOUS_PYTHON_SITE_PACKAGES:", env["SERIOUS_PYTHON_SITE_PACKAGES"])
+
+          subprocess.run(["flutter", "build", "apk", "--release"], cwd="build/flutter", env=env, check=True)
           built_apk = Path("build/flutter/build/app/outputs/flutter-apk/app-release.apk")
           assert built_apk.is_file(), f"Rebuilt APK not found at {built_apk}"
           for target in Path("build/apk").glob("*.apk"):
