@@ -694,6 +694,7 @@ def main(page: ft.Page):
             await on_logout(None)
 
     webview = fwv.WebView(
+        url=html_file.as_uri(),
         expand=True,
         on_console_message=on_web_console,
         on_page_started=lambda e: set_diag(f"started: {getattr(e, 'data', '')}"),
@@ -721,8 +722,6 @@ def main(page: ft.Page):
     )
 
     async def init_app():
-        await asyncio.sleep(0.2)
-        await webview.load_html(bundled_html)
         if await load_session():
             await send_ui({"type": "authenticated"})
             await refresh_dashboard()

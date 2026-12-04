@@ -1,0 +1,14 @@
+[project]
+name = "HamadaTwist"
+version = "0.1.0"
+description = "Hamada Twist Android App"
+requires-python = ">=3.10"
+
+[tool.flet]
+org = "com.hamada.twist"
+product = "Hamada Twist"
+
+[tool.flet.android.manifest_application]
+"meta-data" = [
+    { name = "io.flutter.embedding.android.EnableImpeller", value = "false" }
+]
