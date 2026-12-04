@@ -99,6 +99,8 @@ def main(page: ft.Page):
 
     tasks_column = ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     rewards_column = ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+    history_column = ft.Column(spacing=10)
+    history = ActivityHistory(history_column)
     tasks_controller = TasksController(
         page=page,
         api_module=api,
@@ -557,8 +559,6 @@ def main(page: ft.Page):
     page.bgcolor = "#030b1c"
     page.theme = ft.Theme(color_scheme_seed="#0066ff")
     page.padding = 0
-    history = ActivityHistory(history_column)
-    history_column = ft.Column(spacing=10)
     account_info_text = ft.Text("رقم الهاتف: --", size=14, color="#e0f2fe")
     otp_phone_hint = ft.Text("", size=12, color="#bae6fd", text_align=ft.TextAlign.CENTER)
     home_balance_text = ft.Text("-- Coins", size=28, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)
