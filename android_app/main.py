@@ -44,6 +44,13 @@ def main(page: ft.Page):
     session = {}
 
     status_text = ft.Text("", size=13, color=ft.Colors.AMBER_300)
+    tasks_spinner = ft.ProgressRing(width=20, height=20, stroke_width=2.5, color="#d34aff", visible=False)
+    tasks_live_title = ft.Text("", size=14, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)
+    tasks_live_list = ft.Column(spacing=6)
+    tasks_live_box = ft.Container(visible=False, padding=14, border_radius=18, gradient=ft.LinearGradient(colors=["#2e095c", "#16052e"]), border=ft.Border.all(1.5, "#9333ea"), content=ft.Column(spacing=8, controls=[ft.Row(spacing=10, controls=[tasks_spinner, tasks_live_title]), tasks_live_list]))
+    rewards_spinner = ft.ProgressRing(width=20, height=20, stroke_width=2.5, color="#d34aff", visible=False)
+    rewards_live_title = ft.Text("", size=14, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)
+    rewards_live_box = ft.Container(visible=False, padding=14, border_radius=18, gradient=ft.LinearGradient(colors=["#2e095c", "#16052e"]), border=ft.Border.all(1.5, "#9333ea"), content=ft.Row(spacing=10, controls=[rewards_spinner, rewards_live_title]))
     balance_text = ft.Text(
         "الرصيد: --",
         size=20,
@@ -145,50 +152,13 @@ def main(page: ft.Page):
 
     def render_rewards(items):
         rewards_column.controls.clear()
-
         if not items:
-            rewards_column.controls.append(
-                ft.Text("لا توجد باقات متاحة حاليًا.")
-            )
-
+            rewards_column.controls.append(ft.Text("لا توجد باقات متاحة حاليًا.", color="#b9a3d6"))
         for item in items:
             cost = item.get("cost", 0)
-            affordable = item.get("can_afford", False)
-            available = item.get("available", False)
-
-            rewards_column.controls.append(
-                ft.Card(
-                    content=ft.Container(
-                        padding=12,
-                        content=ft.Column(
-                            spacing=6,
-                            controls=[
-                                ft.Text(
-                                    item.get("name", "باقة"),
-                                    weight=ft.FontWeight.BOLD,
-                                    size=15,
-                                ),
-                                ft.Text(
-                                    item.get("category", ""),
-                                    size=12,
-                                    color=ft.Colors.BLUE_300,
-                                ),
-                                ft.Text(f"التكلفة: {cost} Coins"),
-                                ft.Text(
-                                    item.get("description", ""),
-                                    size=12,
-                                ),
-                                ft.Button(
-                                    "استبدال الباقة",
-                                    disabled=not (affordable and available),
-                                    on_click=lambda e, pkg=item: on_redeem_reward(e, pkg),
-                                ),
-                            ],
-                        ),
-                    )
-                )
-            )
-
+            can_redeem = bool(item.get("can_afford", False)) and bool(item.get("available", False))
+            btn = ft.Container(on_click=(lambda e, pkg=item: page.run_task(on_redeem_reward, e, pkg)) if can_redeem else None, ink=can_redeem, ink_color="#44ffffff", border_radius=24, padding=ft.Padding.symmetric(horizontal=18, vertical=13), bgcolor="#24113d" if not can_redeem else None, gradient=ft.LinearGradient(colors=["#8b16ff", "#d34aff"]) if can_redeem else None, border=ft.Border.all(1, "#9333ea" if can_redeem else "#4c1d95"), alignment=ft.Alignment.CENTER, content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=8, controls=[ft.Icon(ft.Icons.CARD_GIFTCARD_ROUNDED if can_redeem else ft.Icons.LOCK_ROUNDED, size=18, color=ft.Colors.WHITE if can_redeem else "#9ca3af"), ft.Text("استبدال الباقة" if can_redeem else "الرصيد غير كافٍ أو غير متاحة", size=14, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE if can_redeem else "#9ca3af")]))
+            rewards_column.controls.append(ft.Container(padding=16, border_radius=20, gradient=ft.LinearGradient(colors=["#27084d", "#15042b"]), border=ft.Border.all(1.2, "#7e22ce"), content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text(item.get("name", "باقة"), weight=ft.FontWeight.BOLD, size=16, color=ft.Colors.WHITE), ft.Text(item.get("category", ""), size=12, color="#d34aff"), ft.Text(f"التكلفة: {cost:,} Coins" if isinstance(cost, int) else f"التكلفة: {cost} Coins", size=13, weight=ft.FontWeight.BOLD, color=ft.Colors.GREEN_300), ft.Text(item.get("description", ""), size=12, color="#d8b4fe"), btn])))
         page.update()
 
     async def load_rewards():
@@ -223,191 +193,94 @@ def main(page: ft.Page):
 
     async def on_execute_tasks(e):
         nonlocal tasks_running
-
         if tasks_running:
-            status_text.value = "تنفيذ المهام جارٍ بالفعل، انتظر حتى ينتهي."
-            await send_ui({"type": "status", "message": status_text.value})
-            page.update()
-            return
-
+            tasks_live_box.visible, tasks_live_title.value = True, "⏳ تنفيذ المهام جارٍ بالفعل..."
+            page.update(); return
         if not session:
-            status_text.value = "سجّل الدخول أولًا."
-            await send_ui({"type": "status", "message": status_text.value})
-            page.update()
-            return
-
+            tasks_live_box.visible, tasks_live_title.value = True, "⚠️ سجّل الدخول أولًا."
+            page.update(); return
         tasks_running = True
-        status_text.value = "جاري تنفيذ المهام المتاحة..."
-        await send_ui({"type": "status", "message": status_text.value})
+        tasks_live_list.controls.clear()
+        tasks_spinner.visible = True
+        tasks_live_title.value = "⚡ جاري تنفيذ المهام تلقائيًا..."
+        tasks_live_box.visible = True
         page.update()
-
-        total_requests = 0
-        accepted_requests = 0
-        failed_count = 0
+        total_requests = accepted_requests = 0
         stopped_by_limit = False
         seen_ids = set()
-        report = []
-
         try:
             balance_before = await api.get_balance(APP_USER_ID, session)
             tasks_data = await api.get_twist_tasks(APP_USER_ID, session)
-
-            if not isinstance(tasks_data, dict):
-                raise ValueError("استجابة المهام غير متوقعة.")
-
-            candidates = (
-                (tasks_data.get("new") or [])
-                + (tasks_data.get("active") or [])
-            )
-
+            candidates = (tasks_data.get("new") or []) + (tasks_data.get("active") or [])
+            if not candidates:
+                tasks_live_list.controls.append(ft.Text("لا توجد مهام متاحة للتنفيذ حاليًا.", size=12, color="#d8b4fe"))
             for task in candidates:
                 task_id = str(task.get("id") or "").strip()
                 if not task_id or task_id in seen_ids:
                     continue
                 seen_ids.add(task_id)
-
                 title = str(task.get("title") or task_id)
-                repeat_count = 5 if (
-                    task_id == "ARTIST_FAN_STREAMING"
-                    and any(
-                        word in title.casefold()
-                        for word in ("اليسا", "إليسا", "elissa")
-                    )
-                ) else 1
-
+                tasks_live_title.value = f"⚡ جاري تنفيذ: {title}..."
+                page.update()
+                repeat_count = 5 if (task_id == "ARTIST_FAN_STREAMING" and any(w in title.casefold() for w in ("اليسا", "إليسا", "elissa"))) else 1
                 accepted = 0
                 last_message = ""
-
-                for attempt in range(repeat_count):
+                for _ in range(repeat_count):
                     if total_requests > 0:
                         await asyncio.sleep(1.5)
-
                     total_requests += 1
-                    result = await api.execute_twist_task(
-                        APP_USER_ID,
-                        session,
-                        task_id,
-                        deep_link=task.get("deepLink"),
-                    )
-
-                    if result.get("ok"):
-                        accepted += 1
-                        accepted_requests += 1
-                        last_message = "تم قبول الطلب"
+                    res = await api.execute_twist_task(APP_USER_ID, session, task_id, deep_link=task.get("deepLink"))
+                    if res.get("ok"):
+                        accepted += 1; accepted_requests += 1; last_message = "تم التنفيذ بنجاح"
                     else:
-                        failed_count += 1
-                        last_message = str(
-                            result.get("message") or "تعذر إرسال الطلب"
-                        )
-
-                        if result.get("status_code") == 429:
+                        last_message = str(res.get("message") or "تعذر إرسال الطلب")
+                        if res.get("status_code") == 429:
                             stopped_by_limit = True
                         break
-
-                icon = (
-                    "✅" if accepted == repeat_count
-                    else ("⚠️" if accepted > 0 else "❌")
-                )
-                report.append(
-                    f"{icon} {title}: {accepted}/{repeat_count} — {last_message}"
-                )
-
+                icon = "✅" if accepted == repeat_count else ("⚠️" if accepted > 0 else "❌")
+                tasks_live_list.controls.append(ft.Text(f"{icon} {title} ({accepted}/{repeat_count}) — {last_message}", size=12, color=ft.Colors.GREEN_300 if accepted > 0 else ft.Colors.AMBER_300))
+                page.update()
                 if stopped_by_limit:
                     break
-
             await asyncio.sleep(1.0)
-            balance_after = await api.get_balance(APP_USER_ID, session)
-            diff = balance_after - balance_before
-
-            lines = [
-                "⚡ تقرير تنفيذ جميع المهام",
-                "━━━━━━━━━━━━━━━━━━",
-                "",
-                f"📨 الطلبات المقبولة: {accepted_requests}/{total_requests}",
-                f"❌ الطلبات المتعثرة: {failed_count}",
-                f"💰 تغير الرصيد: {diff:+,} Coins",
-                f"💎 الرصيد الحالي: {balance_after:,} Coins",
-                "",
-            ]
-            lines.extend(report[:30])
-
-            if stopped_by_limit:
-                lines.extend([
-                    "",
-                    "⏸️ تم إيقاف الجولة بسبب حد الطلبات (429).",
-                ])
-
+            diff = (await api.get_balance(APP_USER_ID, session)) - balance_before
+            tasks_spinner.visible = False
+            tasks_live_title.value = f"✅ اكتمل التنفيذ ({accepted_requests}/{total_requests}) | الربح: {diff:+,} Coins"
             await refresh_dashboard()
-            status_text.value = "\n".join(lines)
-            await send_ui({
-                "type": "status",
-                "message": status_text.value,
-            })
-
         except Exception as ex:
-            status_text.value = (
-                f"⚠️ حدث خطأ أثناء تنفيذ طلبات المهام: {ex}"
-            )
-            await send_ui({
-                "type": "status",
-                "message": status_text.value,
-            })
-
+            tasks_spinner.visible = False
+            tasks_live_title.value = f"⚠️ خطأ أثناء تنفيذ المهام: {ex}"
         finally:
-            tasks_running = False
-            page.update()
+            tasks_running = False; tasks_spinner.visible = False; page.update()
 
     async def on_redeem_reward(e, item):
         if not session:
-            status_text.value = "سجّل الدخول أولًا."
-            page.update()
-            return
-
+            rewards_live_box.visible, rewards_spinner.visible, rewards_live_title.value = True, False, "⚠️ سجّل الدخول أولًا."
+            page.update(); return
         reward_id = str(item.get("id") or "").strip()
-        if not reward_id:
-            status_text.value = "معرّف الباقة غير موجود."
-            page.update()
-            return
-
-        if reward_id in redeeming_ids:
-            status_text.value = "طلب استبدال هذه الباقة جارٍ بالفعل."
-            page.update()
-            return
-
-        if not item.get("available") or not item.get("can_afford"):
-            status_text.value = "الباقة غير متاحة أو رصيدك غير كافٍ."
-            page.update()
-            return
-
+        if not reward_id or reward_id in redeeming_ids or not item.get("available") or not item.get("can_afford"):
+            rewards_live_box.visible, rewards_spinner.visible, rewards_live_title.value = True, False, "⚠️ الباقة غير متاحة أو قيد التنفيذ."
+            page.update(); return
         redeeming_ids.add(reward_id)
-        status_text.value = f"جاري استبدال: {item.get('name', 'الباقة')}..."
+        pkg_name = item.get("name", "الباقة")
+        rewards_live_box.visible, rewards_spinner.visible, rewards_live_title.value = True, True, f"🎁 جاري استبدال: {pkg_name}..."
         page.update()
-
         try:
-            result = await api.redeem_twist_reward(
-                APP_USER_ID,
-                session,
-                reward_id,
-            )
-
+            result = await api.redeem_twist_reward(APP_USER_ID, session, reward_id)
+            rewards_spinner.visible = False
             if not result.get("ok"):
-                status_text.value = (
-                    f"فشل الاستبدال: {result.get('message', 'خطأ غير معروف')}"
-                )
+                rewards_live_title.value = f"❌ فشل الاستبدال: {result.get('message', 'خطأ غير معروف')}"
             else:
+                code_str = f" | الكود: {result['code']}" if result.get("code") else ""
+                rewards_live_title.value = f"✅ تم استبدال ({pkg_name}): {result.get('message', 'بنجاح!')}{code_str}"
                 await refresh_dashboard()
-                status_text.value = result.get(
-                    "message", "تم إرسال طلب الاستبدال."
-                )
-                if result.get("code"):
-                    status_text.value += f"\nكود الاستبدال: {result['code']}"
-
         except Exception as ex:
-            status_text.value = f"حدث خطأ أثناء الاستبدال: {ex}"
+            rewards_spinner.visible = False
+            rewards_live_title.value = f"⚠️ خطأ أثناء الاستبدال: {ex}"
         finally:
             redeeming_ids.discard(reward_id)
-
-        page.update()
+            rewards_spinner.visible = False
+            page.update()
 
     async def refresh_dashboard(e=None):
         status_text.value = "جاري تحديث الرصيد والمهام..."
@@ -709,7 +582,7 @@ def main(page: ft.Page):
         controls=[
             gradient_btn("رجوع للرئيسية", lambda e: select_tab(0), icon=ft.Icons.ARROW_FORWARD_ROUNDED, outlined=True),
             gradient_btn("تنفيذ المهام المتاحة", on_execute_tasks, icon=ft.Icons.ROCKET_LAUNCH_ROUNDED),
-            status_text,
+            tasks_live_box,
             tasks_column,
         ],
     )
@@ -720,7 +593,7 @@ def main(page: ft.Page):
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         controls=[
             gradient_btn("رجوع للرئيسية", lambda e: select_tab(0), icon=ft.Icons.ARROW_FORWARD_ROUNDED, outlined=True),
-            status_text,
+            rewards_live_box,
             rewards_column,
         ],
     )
