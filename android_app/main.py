@@ -1,6 +1,10 @@
 import json
 import asyncio
+import os
+from pathlib import Path
 import flet as ft
+import flet_webview as fwv
+import flet_secure_storage as fss
 import twist_api as api
 
 SESSION_KEY = "hamada_twist_session_v1"
@@ -30,6 +34,8 @@ def response_status(data):
 
 
 def main(page: ft.Page):
+    secure_storage = fss.SecureStorage()
+    page.services.append(secure_storage)
     page.title = "Hamada Twist"
     page.rtl = True
     page.theme_mode = ft.ThemeMode.DARK
@@ -61,16 +67,17 @@ def main(page: ft.Page):
     rewards_column = ft.Column(spacing=10)
     tasks_running = False
     redeeming_ids = set()
+    latest_rewards = []
 
     async def save_session():
-        await page.client_storage.set_async(
+        await secure_storage.set(
             SESSION_KEY,
             json.dumps(session, ensure_ascii=False),
         )
 
     async def load_session():
         nonlocal session
-        raw = await page.client_storage.get_async(SESSION_KEY)
+        raw = await secure_storage.get(SESSION_KEY)
         if raw:
             try:
                 data = json.loads(raw)
@@ -186,92 +193,170 @@ def main(page: ft.Page):
         page.update()
 
     async def load_rewards():
+        nonlocal latest_rewards
         try:
             data = await api.get_twist_rewards(APP_USER_ID, session)
-            render_rewards(data.get("items", []))
+            items = data.get("items", [])
+            latest_rewards = items
+            render_rewards(items)
             balance_text.value = f"الرصيد: {data.get('balance', 0)} Coins"
+
+            await send_ui({
+                "type": "rewards",
+                "items": items,
+            })
+            await send_ui({
+                "type": "balance",
+                "balance": data.get("balance", 0),
+            })
             return True
         except Exception as ex:
             rewards_column.controls.clear()
             rewards_column.controls.append(
                 ft.Text(f"تعذر تحميل الباقات: {ex}")
             )
+            await send_ui({
+                "type": "status",
+                "message": f"تعذر تحميل الباقات: {ex}",
+            })
             page.update()
             return False
 
     async def on_execute_tasks(e):
         nonlocal tasks_running
+
         if tasks_running:
             status_text.value = "تنفيذ المهام جارٍ بالفعل، انتظر حتى ينتهي."
+            await send_ui({"type": "status", "message": status_text.value})
             page.update()
             return
 
         if not session:
             status_text.value = "سجّل الدخول أولًا."
+            await send_ui({"type": "status", "message": status_text.value})
             page.update()
             return
 
         tasks_running = True
         status_text.value = "جاري تنفيذ المهام المتاحة..."
+        await send_ui({"type": "status", "message": status_text.value})
         page.update()
 
-        accepted = 0
-        failed = []
-        seen = set()
+        total_requests = 0
+        accepted_requests = 0
+        failed_count = 0
+        stopped_by_limit = False
+        seen_ids = set()
+        report = []
 
         try:
-            tasks = await api.get_twist_tasks(APP_USER_ID, session)
+            balance_before = await api.get_balance(APP_USER_ID, session)
+            tasks_data = await api.get_twist_tasks(APP_USER_ID, session)
+
+            if not isinstance(tasks_data, dict):
+                raise ValueError("استجابة المهام غير متوقعة.")
+
             candidates = (
-                tasks.get("new", []) + tasks.get("active", [])
+                (tasks_data.get("new") or [])
+                + (tasks_data.get("active") or [])
             )
 
             for task in candidates:
                 task_id = str(task.get("id") or "").strip()
-
-                if not task_id or task_id in seen:
+                if not task_id or task_id in seen_ids:
                     continue
+                seen_ids.add(task_id)
 
-                seen.add(task_id)
+                title = str(task.get("title") or task_id)
+                repeat_count = 5 if (
+                    task_id == "ARTIST_FAN_STREAMING"
+                    and any(
+                        word in title.casefold()
+                        for word in ("اليسا", "إليسا", "elissa")
+                    )
+                ) else 1
 
-                result = await api.execute_twist_task(
-                    APP_USER_ID,
-                    session,
-                    task_id,
-                    deep_link=task.get("deepLink"),
-                )
+                accepted = 0
+                last_message = ""
 
-                if result.get("ok"):
-                    accepted += 1
-                else:
-                    failed.append(
-                        f"{task.get('title', task_id)}: "
-                        f"{result.get('message', 'فشل التنفيذ')}"
+                for attempt in range(repeat_count):
+                    if total_requests > 0:
+                        await asyncio.sleep(1.5)
+
+                    total_requests += 1
+                    result = await api.execute_twist_task(
+                        APP_USER_ID,
+                        session,
+                        task_id,
+                        deep_link=task.get("deepLink"),
                     )
 
-                if result.get("status_code") == 429:
-                    failed.append("Twist طلب إيقاف المحاولات مؤقتًا (429).")
+                    if result.get("ok"):
+                        accepted += 1
+                        accepted_requests += 1
+                        last_message = "تم قبول الطلب"
+                    else:
+                        failed_count += 1
+                        last_message = str(
+                            result.get("message") or "تعذر إرسال الطلب"
+                        )
+
+                        if result.get("status_code") == 429:
+                            stopped_by_limit = True
+                        break
+
+                icon = (
+                    "✅" if accepted == repeat_count
+                    else ("⚠️" if accepted > 0 else "❌")
+                )
+                report.append(
+                    f"{icon} {title}: {accepted}/{repeat_count} — {last_message}"
+                )
+
+                if stopped_by_limit:
                     break
 
-                await asyncio.sleep(1.5)
+            await asyncio.sleep(1.0)
+            balance_after = await api.get_balance(APP_USER_ID, session)
+            diff = balance_after - balance_before
+
+            lines = [
+                "⚡ تقرير تنفيذ جميع المهام",
+                "━━━━━━━━━━━━━━━━━━",
+                "",
+                f"📨 الطلبات المقبولة: {accepted_requests}/{total_requests}",
+                f"❌ الطلبات المتعثرة: {failed_count}",
+                f"💰 تغير الرصيد: {diff:+,} Coins",
+                f"💎 الرصيد الحالي: {balance_after:,} Coins",
+                "",
+            ]
+            lines.extend(report[:30])
+
+            if stopped_by_limit:
+                lines.extend([
+                    "",
+                    "⏸️ تم إيقاف الجولة بسبب حد الطلبات (429).",
+                ])
 
             await refresh_dashboard()
-
-            summary = (
-                f"انتهى إرسال الطلبات: {accepted} طلبات قُبلت، "
-                f"{len(failed)} فشلت. "
-                "القبول لا يعني بالضرورة اكتمال المهمة."
-            )
-
-            if failed:
-                summary += "\n" + "\n".join(failed[:3])
-
-            status_text.value = summary
+            status_text.value = "\n".join(lines)
+            await send_ui({
+                "type": "status",
+                "message": status_text.value,
+            })
 
         except Exception as ex:
-            status_text.value = f"حدث خطأ أثناء تنفيذ المهام: {ex}"
+            status_text.value = (
+                f"⚠️ حدث خطأ أثناء تنفيذ طلبات المهام: {ex}"
+            )
+            await send_ui({
+                "type": "status",
+                "message": status_text.value,
+            })
 
-        tasks_running = False
-        page.update()
+        finally:
+            tasks_running = False
+            page.update()
 
     async def on_redeem_reward(e, item):
         if not session:
@@ -327,57 +412,94 @@ def main(page: ft.Page):
 
     async def refresh_dashboard(e=None):
         status_text.value = "جاري تحديث الرصيد والمهام..."
+        await send_ui({
+            "type": "status",
+            "message": "جاري تحديث البيانات...",
+        })
         page.update()
 
         try:
             balance = await api.get_balance(APP_USER_ID, session)
             balance_text.value = f"الرصيد: {balance} Coins"
+            await send_ui({
+                "type": "balance",
+                "balance": balance,
+            })
 
             tasks = await api.get_twist_tasks(APP_USER_ID, session)
             render_tasks(tasks)
+            await send_ui({
+                "type": "tasks",
+                "sections": tasks,
+            })
+
+            total_tasks = sum(
+                len(tasks.get(category, []) or [])
+                for category in ("new", "active", "completed")
+            )
+            await send_ui({
+                "type": "profile",
+                "profile": {
+                    "phone": session.get("phone", ""),
+                    "balance": balance,
+                    "totalTasks": total_tasks,
+                },
+            })
+
             await load_rewards()
 
             status_text.value = "تم تحديث البيانات بنجاح."
+            await send_ui({
+                "type": "status",
+                "message": status_text.value,
+            })
 
         except Exception as ex:
             status_text.value = f"خطأ أثناء التحديث: {ex}"
+            await send_ui({
+                "type": "status",
+                "message": status_text.value,
+            })
             page.update()
 
-    async def on_send_code(e):
+    async def on_send_code(e=None, phone=None):
+        phone = str(phone if phone is not None else (phone_input.value or "")).strip()
+        if not phone or len(phone) > 20:
+            await send_ui({"type": "status", "message": "رقم الموبايل غير صحيح."})
+            return
+
         status_text.value = "جاري إرسال كود التحقق..."
-        page.update()
+        await send_ui({"type": "status", "message": status_text.value})
 
         try:
-            result = await api.send_code(APP_USER_ID, phone_input.value or "")
-
+            result = await api.send_code(APP_USER_ID, phone)
             if response_status(result) != "0":
-                raise ValueError(
-                    str(result.get("message") or "Twist لم يؤكد إرسال الكود.")
-                )
+                raise ValueError(str(result.get("message") or "Twist لم يؤكد إرسال الكود."))
 
-            status_text.value = "تم إرسال الكود. أدخله ثم اضغط تأكيد الدخول."
+            status_text.value = "تم إرسال الكود. أدخله لتأكيد الدخول."
+            await send_ui({"type": "otp_sent", "message": status_text.value})
 
         except Exception as ex:
             status_text.value = f"تعذر إرسال الكود: {ex}"
+            await send_ui({"type": "status", "message": status_text.value})
 
-        page.update()
-
-    async def on_verify_code(e):
+    async def on_verify_code(e=None, phone=None, code=None):
         nonlocal session
+        phone = str(phone if phone is not None else (phone_input.value or "")).strip()
+        code = str(code if code is not None else (code_input.value or "")).strip()
+
+        if not phone or len(phone) > 20 or not code or len(code) > 10:
+            await send_ui({"type": "status", "message": "رقم الموبايل أو كود التحقق غير صحيح."})
+            return
+
         status_text.value = "جاري التحقق من الكود..."
-        page.update()
+        await send_ui({"type": "status", "message": status_text.value})
 
         try:
-            result = await api.verify_code(
-                APP_USER_ID,
-                phone_input.value or "",
-                code_input.value or "",
-            )
+            result = await api.verify_code(APP_USER_ID, phone, code)
 
             if response_status(result) != "0":
-                raise ValueError(
-                    str(result.get("message") or "كود التحقق غير مقبول.")
-                )
+                raise ValueError(str(result.get("message") or "كود التحقق غير مقبول."))
 
             new_session = {
                 key: result[key]
@@ -390,74 +512,185 @@ def main(page: ft.Page):
             )):
                 raise ValueError("لم تصل بيانات جلسة الدخول من Twist.")
 
-        except Exception as ex:
-            status_text.value = f"فشل التحقق: {ex}"
-            page.update()
-            return
-
-        session = new_session
-
-        try:
+            new_session["phone"] = phone
+            session = new_session
             await save_session()
+
         except Exception as ex:
-            status_text.value = f"تم تسجيل الدخول لكن تعذر حفظ الجلسة: {ex}"
-            page.update()
+            status_text.value = f"فشل التحقق أو حفظ الجلسة: {ex}"
+            await send_ui({"type": "status", "message": status_text.value})
             return
 
         status_text.value = "تم تسجيل الدخول وحفظ الجلسة."
-        page.update()
-
+        await send_ui({"type": "authenticated"})
         await refresh_dashboard()
 
-    async def on_logout(e):
+    async def on_logout(e=None):
         nonlocal session
         session = {}
-        await page.client_storage.remove_async(SESSION_KEY)
+        await secure_storage.remove(SESSION_KEY)
         await api.close_client(APP_USER_ID)
 
         balance_text.value = "الرصيد: --"
         tasks_column.controls.clear()
         status_text.value = "تم تسجيل الخروج."
+        await send_ui({"type": "logged_out"})
         page.update()
 
-    page.add(
-        ft.Text("Hamada Twist", size=24, weight=ft.FontWeight.BOLD),
-        phone_input,
-        ft.Row(
-            spacing=10,
-            wrap=True,
-            controls=[
-                ft.Button("إرسال الكود", on_click=on_send_code),
-                code_input,
-            ],
-        ),
-        ft.Row(
-            spacing=10,
-            wrap=True,
-            controls=[
-                ft.Button("تأكيد الدخول", on_click=on_verify_code),
-                ft.Button("تحديث البيانات", on_click=refresh_dashboard),
-                ft.Button("تنفيذ كل المهام", on_click=on_execute_tasks),
-                ft.OutlinedButton("خروج", on_click=on_logout),
-            ],
-        ),
-        ft.Divider(),
-        balance_text,
-        status_text,
-        ft.Divider(),
-        ft.Text("المهام", size=20, weight=ft.FontWeight.BOLD),
-        tasks_column,
-        ft.Divider(),
-        ft.Text("باقات الاستبدال", size=20, weight=ft.FontWeight.BOLD),
-        rewards_column,
+    assets_dir = Path(
+        os.environ.get(
+            "FLET_ASSETS_DIR",
+            str(Path(__file__).parent / "assets")
+        )
+    ).resolve()
+
+    html_file = assets_dir / "index.html"
+    if not html_file.is_file():
+        raise FileNotFoundError(f"ملف الواجهة غير موجود: {html_file}")
+
+    web_ready = False
+    pending_ui = []
+
+    async def send_ui(data):
+        if not web_ready:
+            pending_ui.append(data)
+            return
+        encoded = json.dumps(data, ensure_ascii=False)
+        argument = json.dumps(encoded, ensure_ascii=False)
+        await webview.run_javascript(f"window.hamadaReceive({argument});")
+
+    async def on_web_console(e):
+        nonlocal web_ready, latest_rewards
+        message = getattr(e, "message", "")
+        prefix = "HAMADA:"
+        if not message.startswith(prefix):
+            return
+
+        try:
+            payload = json.loads(message[len(prefix):])
+        except Exception:
+            return
+
+        if not isinstance(payload, dict):
+            return
+
+        action = payload.get("action")
+
+        if action == "ready":
+            web_ready = True
+            await send_ui({"type": "bridge", "status": "connected"})
+            queued = pending_ui[:]
+            pending_ui.clear()
+            for item in queued:
+                await send_ui(item)
+
+        elif action == "send_code":
+            await on_send_code(None, payload.get("phone"))
+
+        elif action == "verify_code":
+            await on_verify_code(
+                None,
+                payload.get("phone"),
+                payload.get("code"),
+            )
+
+        elif action == "refresh":
+            await refresh_dashboard()
+
+        elif action == "execute_tasks":
+            await on_execute_tasks(None)
+
+        elif action == "redeem_reward":
+            if not session:
+                await send_ui({
+                    "type": "status",
+                    "message": "سجّل الدخول أولاً."
+                })
+                return
+
+            reward_id = str(payload.get("reward_id") or "").strip()
+            if not reward_id:
+                await send_ui({
+                    "type": "status",
+                    "message": "معرّف الباقة غير صحيح."
+                })
+                return
+
+            try:
+                data = await api.get_twist_rewards(APP_USER_ID, session)
+                latest_rewards = data.get("items", [])
+                item = next(
+                    (
+                        reward for reward in latest_rewards
+                        if str(reward.get("id") or "").strip() == reward_id
+                    ),
+                    None,
+                )
+
+                if item is None:
+                    await send_ui({
+                        "type": "status",
+                        "message": "الباقة غير موجودة أو لم تعد متاحة."
+                    })
+                    return
+
+                await on_redeem_reward(None, item)
+            except Exception as ex:
+                print(f"Redeem bridge error: {ex}")
+                await send_ui({
+                    "type": "status",
+                    "message": "تعذر تحميل الباقة. حاول مرة أخرى."
+                })
+
+        elif action == "history":
+            if not session:
+                await send_ui({
+                    "type": "status",
+                    "message": "سجّل الدخول أولاً."
+                })
+                return
+
+            try:
+                items = await api.get_twist_history(APP_USER_ID, session)
+                await send_ui({
+                    "type": "history",
+                    "items": items,
+                })
+            except Exception as ex:
+                print(f"History bridge error: {ex}")
+                await send_ui({
+                    "type": "status",
+                    "message": "تعذر تحميل سجل العمليات حالياً."
+                })
+
+        elif action == "logout":
+            await on_logout(None)
+
+    webview = fwv.WebView(
+        url=html_file.as_uri(),
+        expand=True,
+        bgcolor="#090016",
+        on_console_message=on_web_console,
     )
+
+    page.padding = 0
+    page.add(
+        ft.SafeArea(
+            content=webview,
+            expand=True,
+        )
+    )
+
 
     async def init_app():
         if await load_session():
+            await send_ui({"type": "authenticated"})
             await refresh_dashboard()
+        else:
+            await send_ui({"type": "auth_required"})
 
     page.run_task(init_app)
 
 
 if __name__ == "__main__":
-    ft.run(main)
+    ft.run(main, assets_dir="assets")

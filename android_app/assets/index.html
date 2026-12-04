@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#090016">
+  <title>Hamada Twist</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <div class="logo">✦</div>
+        <div>
+          <h1>Hamada <span>Twist</span></h1>
+          <p>اكسب .. اجمع .. استبدل</p>
+        </div>
+      </div>
+      <button class="notification" aria-label="الإشعارات">♧</button>
+    </header>
+
+
+    <section id="login-screen" class="login-screen panel">
+      <div class="login-icon">✦</div>
+      <h2>أهلاً بيك في Hamada Twist</h2>
+      <p>سجّل دخولك بحساب Twist للبدء</p>
+
+      <label for="phone-input">رقم الموبايل</label>
+      <input id="phone-input" type="tel" inputmode="tel"
+             placeholder="010xxxxxxxx" maxlength="15"
+             autocomplete="tel">
+
+      <button id="send-code" type="button">إرسال كود التحقق</button>
+
+      <div id="otp-area" hidden>
+        <label for="code-input">كود التحقق OTP</label>
+        <input id="code-input" type="text" inputmode="numeric"
+               placeholder="أدخل كود التحقق" maxlength="10"
+               autocomplete="one-time-code">
+        <button id="verify-code" type="button">تأكيد الدخول</button>
+      </div>
+
+      <p id="login-status" class="login-status">في انتظار تسجيل الدخول</p>
+    </section>
+
+    <main hidden>
+      <section class="welcome panel">
+        <div>
+          <small>مرحباً بك 👋</small>
+          <h2 id="username">صديقي</h2>
+          <span class="online"><i></i> حسابك متصل</span>
+        </div>
+        <div class="balance">
+          <small>الرصيد الحالي</small>
+          <strong id="balance">—</strong>
+          <span>TWIST COINS</span>
+        </div>
+      </section>
+
+      <section class="quick-actions">
+        <button class="action-card" data-page="tasks">
+          <span class="action-icon">🚀</span>
+          <b>المهام</b>
+          <small>اكتشف المهام</small>
+        </button>
+        <button class="action-card" data-page="rewards">
+          <span class="action-icon">🎁</span>
+          <b>المكافآت</b>
+          <small>استبدل نقاطك</small>
+        </button>
+      </section>
+
+      <section class="content panel">
+        <div class="section-heading">
+          <h3 id="section-title">نظرة عامة</h3>
+          <span class="sparkle">✦</span>
+        </div>
+        <div id="page-content">
+          <div class="welcome-message">
+            <div class="big-icon">💜</div>
+            <h2>أهلاً بيك في Hamada Twist</h2>
+            <p>كل مهامك ومكافآتك في مكان واحد.</p>
+          </div>
+          <div class="status-card">
+            <span>حالة الاتصال</span>
+            <b id="connection-status">في انتظار تسجيل الدخول</b>
+          </div>
+        </div>
+      </section>
+
+      <button class="logout" id="logout">تسجيل الخروج</button>
+    </main>
+
+    <nav class="bottom-nav" hidden>
+      <button class="nav-item active" data-page="home"><span>⌂</span>الرئيسية</button>
+      <button class="nav-item" data-page="tasks"><span>🏆</span>المهام</button>
+      <button class="nav-item" data-page="rewards"><span>🎁</span>المكافآت</button>
+      <button class="nav-item" data-page="account"><span>⚙</span>حسابي</button>
+    </nav>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

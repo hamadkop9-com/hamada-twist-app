@@ -1,2 +1,4 @@
-flet>=0.24.0
+flet>=1.1.4
 httpx>=0.27.0
+flet-webview>=1.1.4
+flet-secure-storage>=1.1.4
