@@ -619,13 +619,64 @@ def main(page: ft.Page):
     otp_step_col = ft.Column(visible=False, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[otp_phone_hint, code_input, gradient_btn("تأكيد الدخول", on_verify_code, icon=ft.Icons.LOGIN_ROUNDED), gradient_btn("تغيير رقم الموبايل", show_phone_step, icon=ft.Icons.ARROW_FORWARD_ROUNDED, outlined=True)])
     login_view = ft.Container(visible=True, expand=True, padding=20, gradient=ft.RadialGradient(center=ft.Alignment.TOP_LEFT, radius=1.4, colors=["#320b5e", "#090016"]), alignment=ft.Alignment.CENTER, content=ft.Container(padding=24, border_radius=26, gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=["#2b0757", "#140429"]), border=ft.Border.all(1, "#7e22ce"), shadow=ft.BoxShadow(blur_radius=30, color="#66000000"), content=ft.Column(tight=True, spacing=15, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[logo_badge(68, 36)]), ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=6, controls=[ft.Text("Hamada", size=26, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE), ft.Text("Twist", size=26, weight=ft.FontWeight.BOLD, italic=True, color="#d35aff")]), ft.Text("اكسب .. اجمع .. استبدل", size=12, color="#b9a3d6", text_align=ft.TextAlign.CENTER), ft.Divider(height=6, color="#3b1266"), phone_step_col, otp_step_col, status_text])))
 
+    def menu_card_btn(title_txt, subtitle_txt, icon, on_click, accent="#8b16ff"):
+        return ft.Container(
+            on_click=on_click,
+            ink=True,
+            ink_color="#33ffffff",
+            border_radius=20,
+            padding=ft.Padding.symmetric(horizontal=18, vertical=16),
+            gradient=ft.LinearGradient(
+                begin=ft.Alignment.CENTER_LEFT,
+                end=ft.Alignment.CENTER_RIGHT,
+                colors=["#27084d", "#15042b"],
+            ),
+            border=ft.Border.all(1.5, accent),
+            shadow=ft.BoxShadow(blur_radius=16, color="#448b16ff", offset=ft.Offset(0, 4)),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Row(
+                        spacing=14,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Container(
+                                width=46,
+                                height=46,
+                                border_radius=15,
+                                gradient=ft.LinearGradient(colors=[accent, "#d34aff"]),
+                                alignment=ft.Alignment.CENTER,
+                                content=ft.Icon(icon, size=24, color=ft.Colors.WHITE),
+                            ),
+                            ft.Column(
+                                spacing=2,
+                                controls=[
+                                    ft.Text(title_txt, size=16, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE),
+                                    ft.Text(subtitle_txt, size=11, color="#b9a3d6"),
+                                ],
+                            ),
+                        ],
+                    ),
+                    ft.Icon(ft.Icons.ARROW_BACK_IOS_NEW_ROUNDED, size=18, color="#d34aff"),
+                ],
+            ),
+        )
+
+    def select_tab(idx):
+        for i, tab in enumerate(tabs):
+            tab.visible = (i == idx)
+        if idx == 3:
+            page.run_task(on_load_history)
+        page.update()
+
     home_tab = ft.Column(
         visible=True,
-        spacing=16,
+        spacing=14,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         controls=[
             ft.Container(
-                padding=26,
+                padding=24,
                 border_radius=24,
                 gradient=ft.LinearGradient(
                     begin=ft.Alignment.TOP_LEFT,
@@ -643,6 +694,10 @@ def main(page: ft.Page):
                     ],
                 ),
             ),
+            menu_card_btn("المهام", "عرض وتنفيذ مهام Twist المتاحة", ft.Icons.TASK_ALT_ROUNDED, lambda e: select_tab(1)),
+            menu_card_btn("المكافآت", "استبدال النقاط بالباقات والعروض", ft.Icons.CARD_GIFTCARD_ROUNDED, lambda e: select_tab(2)),
+            menu_card_btn("حسابي", "بيانات الحساب وسجل العمليات", ft.Icons.PERSON_ROUNDED, lambda e: select_tab(3)),
+            menu_card_btn("تحديث البيانات", "تحديث الرصيد والمهام والباقات", ft.Icons.REFRESH_ROUNDED, refresh_dashboard, accent="#6d28d9"),
             status_text,
         ],
     )
@@ -652,6 +707,7 @@ def main(page: ft.Page):
         spacing=12,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         controls=[
+            gradient_btn("رجوع للرئيسية", lambda e: select_tab(0), icon=ft.Icons.ARROW_FORWARD_ROUNDED, outlined=True),
             gradient_btn("تنفيذ المهام المتاحة", on_execute_tasks, icon=ft.Icons.ROCKET_LAUNCH_ROUNDED),
             status_text,
             tasks_column,
@@ -663,6 +719,7 @@ def main(page: ft.Page):
         spacing=12,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         controls=[
+            gradient_btn("رجوع للرئيسية", lambda e: select_tab(0), icon=ft.Icons.ARROW_FORWARD_ROUNDED, outlined=True),
             status_text,
             rewards_column,
         ],
@@ -673,6 +730,7 @@ def main(page: ft.Page):
         spacing=12,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         controls=[
+            gradient_btn("رجوع للرئيسية", lambda e: select_tab(0), icon=ft.Icons.ARROW_FORWARD_ROUNDED, outlined=True),
             ft.Container(
                 padding=18,
                 border_radius=20,
@@ -694,98 +752,13 @@ def main(page: ft.Page):
 
     tabs = [home_tab, tasks_tab, rewards_tab, account_tab]
 
-    nav_specs = [
-        (0, ft.Icons.HOME_ROUNDED, "الرئيسية"),
-        (1, ft.Icons.TASK_ALT_ROUNDED, "المهام"),
-        (2, ft.Icons.CARD_GIFTCARD_ROUNDED, "المكافآت"),
-        (3, ft.Icons.PERSON_ROUNDED, "حسابي"),
-    ]
-    nav_items = []
-
-    def select_tab(idx):
-        for i, tab in enumerate(tabs):
-            tab.visible = (i == idx)
-        for i, item in enumerate(nav_items):
-            active = (i == idx)
-            item.gradient = ft.LinearGradient(colors=["#8b16ff", "#d34aff"]) if active else None
-            item.bgcolor = None if active else ft.Colors.TRANSPARENT
-            item.shadow = ft.BoxShadow(blur_radius=14, color="#778b16ff") if active else None
-            item.content.controls[0].color = ft.Colors.WHITE if active else "#b9a3d6"
-            item.content.controls[1].color = ft.Colors.WHITE if active else "#b9a3d6"
-            item.content.controls[1].weight = ft.FontWeight.BOLD if active else ft.FontWeight.NORMAL
-        if idx == 3:
-            page.run_task(on_load_history)
-        page.update()
-
-    for idx, ic, lbl in nav_specs:
-        active = (idx == 0)
-        nav_items.append(
-            ft.Container(
-                expand=True,
-                on_click=lambda e, i=idx: select_tab(i),
-                ink=True,
-                ink_color="#33ffffff",
-                border_radius=24,
-                padding=ft.Padding.symmetric(vertical=9, horizontal=2),
-                gradient=ft.LinearGradient(colors=["#8b16ff", "#d34aff"]) if active else None,
-                shadow=ft.BoxShadow(blur_radius=14, color="#778b16ff") if active else None,
-                alignment=ft.Alignment.CENTER,
-                content=ft.Column(
-                    tight=True,
-                    spacing=3,
-                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    controls=[
-                        ft.Icon(ic, size=20, color=ft.Colors.WHITE if active else "#b9a3d6"),
-                        ft.Text(lbl, size=10, weight=ft.FontWeight.BOLD if active else ft.FontWeight.NORMAL, color=ft.Colors.WHITE if active else "#b9a3d6"),
-                    ],
-                ),
-            )
-        )
-
-    refresh_nav_item = ft.Container(
-        on_click=refresh_dashboard,
-        ink=True,
-        ink_color="#33ffffff",
-        border_radius=24,
-        padding=ft.Padding.symmetric(vertical=9, horizontal=10),
-        bgcolor="#220742",
-        border=ft.Border.all(1, "#7e22ce"),
-        alignment=ft.Alignment.CENTER,
-        content=ft.Column(
-            tight=True,
-            spacing=3,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[
-                ft.Icon(ft.Icons.REFRESH_ROUNDED, size=20, color="#d34aff"),
-                ft.Text("تحديث", size=10, weight=ft.FontWeight.BOLD, color="#d8b4fe"),
-            ],
-        ),
-    )
-
-    nav_bar = ft.Container(
-        margin=ft.Margin(left=12, right=12, bottom=10, top=4),
-        padding=ft.Padding.all(6),
-        border_radius=30,
-        gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=["#26084a", "#130326"]),
-        border=ft.Border.all(1.5, "#9333ea"),
-        shadow=ft.BoxShadow(blur_radius=24, spread_radius=1, color="#668b16ff", offset=ft.Offset(0, 6)),
-        content=ft.Row(spacing=4, controls=nav_items + [refresh_nav_item]),
-    )
-
-    scrollable_body = ft.ListView(
-        expand=True,
-        padding=ft.Padding(left=16, right=16, top=28, bottom=12),
-        controls=tabs,
-    )
-
     app_view = ft.Container(
         visible=False,
         expand=True,
-        content=ft.Column(
+        content=ft.ListView(
             expand=True,
-            spacing=0,
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            controls=[scrollable_body, nav_bar],
+            padding=ft.Padding(left=16, right=16, top=28, bottom=24),
+            controls=tabs,
         ),
     )
 
