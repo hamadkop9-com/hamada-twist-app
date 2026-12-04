@@ -155,7 +155,11 @@ class RewardsController:
             content=ft.Text(f"هل تريد استبدال باقة ({pkg_name}) بتكلفة {cost_label}؟"),
             actions=[
                 ft.TextButton("إلغاء", on_click=close_dlg),
-                ft.ElevatedButton("تأكيد الاستبدال", on_click=confirm_dlg),
+                (
+                    ft.Button("تأكيد الاستبدال", on_click=confirm_dlg)
+                    if hasattr(ft, "Button")
+                    else ft.FilledButton("تأكيد الاستبدال", on_click=confirm_dlg)
+                ),
             ],
             actions_alignment=ft.MainAxisAlignment.END,
         )
