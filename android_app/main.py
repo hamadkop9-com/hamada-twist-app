@@ -62,8 +62,8 @@ def main(page: ft.Page):
         text_align=ft.TextAlign.LEFT,
     )
 
-    tasks_column = ft.Column(spacing=10)
-    rewards_column = ft.Column(spacing=10)
+    tasks_column = ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+    rewards_column = ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     tasks_running = False
     redeeming_ids = set()
     latest_rewards = []
@@ -619,10 +619,79 @@ def main(page: ft.Page):
     otp_step_col = ft.Column(visible=False, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[otp_phone_hint, code_input, gradient_btn("تأكيد الدخول", on_verify_code, icon=ft.Icons.LOGIN_ROUNDED), gradient_btn("تغيير رقم الموبايل", show_phone_step, icon=ft.Icons.ARROW_FORWARD_ROUNDED, outlined=True)])
     login_view = ft.Container(visible=True, expand=True, padding=20, gradient=ft.RadialGradient(center=ft.Alignment.TOP_LEFT, radius=1.4, colors=["#320b5e", "#090016"]), alignment=ft.Alignment.CENTER, content=ft.Container(padding=24, border_radius=26, gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=["#2b0757", "#140429"]), border=ft.Border.all(1, "#7e22ce"), shadow=ft.BoxShadow(blur_radius=30, color="#66000000"), content=ft.Column(tight=True, spacing=15, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[logo_badge(68, 36)]), ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=6, controls=[ft.Text("Hamada", size=26, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE), ft.Text("Twist", size=26, weight=ft.FontWeight.BOLD, italic=True, color="#d35aff")]), ft.Text("اكسب .. اجمع .. استبدل", size=12, color="#b9a3d6", text_align=ft.TextAlign.CENTER), ft.Divider(height=6, color="#3b1266"), phone_step_col, otp_step_col, status_text])))
 
-    home_tab = ft.Column(visible=True, spacing=16, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Container(padding=24, border_radius=24, gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=["#3b0a75", "#180533"]), border=ft.Border.all(1.5, "#9333ea"), shadow=ft.BoxShadow(blur_radius=24, color="#558b16ff"), content=ft.Column(horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8, controls=[ft.Text("رصيدك الحالي", size=14, color="#d8b4fe"), home_balance_text])), gradient_btn("تحديث البيانات", refresh_dashboard, icon=ft.Icons.SYNC_ROUNDED), status_text])
-    tasks_tab = ft.Column(visible=False, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Row(spacing=10, controls=[ft.Container(expand=True, content=gradient_btn("تحديث", refresh_dashboard, icon=ft.Icons.REFRESH_ROUNDED, outlined=True)), ft.Container(expand=True, content=gradient_btn("تنفيذ المهام", on_execute_tasks, icon=ft.Icons.ROCKET_LAUNCH_ROUNDED))]), status_text, tasks_column])
-    rewards_tab = ft.Column(visible=False, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[gradient_btn("تحديث الباقات", refresh_dashboard, icon=ft.Icons.CARD_GIFTCARD_ROUNDED), status_text, rewards_column])
-    account_tab = ft.Column(visible=False, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Container(padding=18, border_radius=20, gradient=ft.LinearGradient(colors=["#2b0757", "#16052e"]), border=ft.Border.all(1, "#7e22ce"), content=ft.Column(spacing=8, controls=[ft.Text("بيانات الحساب", size=16, weight=ft.FontWeight.BOLD, color="#d35aff"), account_info_text])), gradient_btn("تحديث السجل", on_load_history, icon=ft.Icons.HISTORY_ROUNDED, outlined=True), gradient_btn("تسجيل الخروج", on_logout, colors=["#9f1239", "#e11d48"], icon=ft.Icons.LOGOUT_ROUNDED), status_text, history_column])
+    home_tab = ft.Column(
+        visible=True,
+        spacing=16,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        controls=[
+            ft.Container(
+                padding=26,
+                border_radius=24,
+                gradient=ft.LinearGradient(
+                    begin=ft.Alignment.TOP_LEFT,
+                    end=ft.Alignment.BOTTOM_RIGHT,
+                    colors=["#3b0a75", "#180533"],
+                ),
+                border=ft.Border.all(1.5, "#9333ea"),
+                shadow=ft.BoxShadow(blur_radius=24, color="#558b16ff"),
+                content=ft.Column(
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=8,
+                    controls=[
+                        ft.Text("رصيدك الحالي", size=14, color="#d8b4fe"),
+                        home_balance_text,
+                    ],
+                ),
+            ),
+            status_text,
+        ],
+    )
+
+    tasks_tab = ft.Column(
+        visible=False,
+        spacing=12,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        controls=[
+            gradient_btn("تنفيذ المهام المتاحة", on_execute_tasks, icon=ft.Icons.ROCKET_LAUNCH_ROUNDED),
+            status_text,
+            tasks_column,
+        ],
+    )
+
+    rewards_tab = ft.Column(
+        visible=False,
+        spacing=12,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        controls=[
+            status_text,
+            rewards_column,
+        ],
+    )
+
+    account_tab = ft.Column(
+        visible=False,
+        spacing=12,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        controls=[
+            ft.Container(
+                padding=18,
+                border_radius=20,
+                gradient=ft.LinearGradient(colors=["#2b0757", "#16052e"]),
+                border=ft.Border.all(1, "#7e22ce"),
+                content=ft.Column(
+                    spacing=8,
+                    controls=[
+                        ft.Text("بيانات الحساب", size=16, weight=ft.FontWeight.BOLD, color="#d35aff"),
+                        account_info_text,
+                    ],
+                ),
+            ),
+            gradient_btn("تسجيل الخروج", on_logout, colors=["#9f1239", "#e11d48"], icon=ft.Icons.LOGOUT_ROUNDED),
+            status_text,
+            history_column,
+        ],
+    )
+
     tabs = [home_tab, tasks_tab, rewards_tab, account_tab]
 
     nav_specs = [
@@ -644,7 +713,7 @@ def main(page: ft.Page):
             item.content.controls[0].color = ft.Colors.WHITE if active else "#b9a3d6"
             item.content.controls[1].color = ft.Colors.WHITE if active else "#b9a3d6"
             item.content.controls[1].weight = ft.FontWeight.BOLD if active else ft.FontWeight.NORMAL
-        if idx == 3 and not history_column.controls:
+        if idx == 3:
             page.run_task(on_load_history)
         page.update()
 
@@ -657,7 +726,7 @@ def main(page: ft.Page):
                 ink=True,
                 ink_color="#33ffffff",
                 border_radius=24,
-                padding=ft.Padding.symmetric(vertical=9, horizontal=4),
+                padding=ft.Padding.symmetric(vertical=9, horizontal=2),
                 gradient=ft.LinearGradient(colors=["#8b16ff", "#d34aff"]) if active else None,
                 shadow=ft.BoxShadow(blur_radius=14, color="#778b16ff") if active else None,
                 alignment=ft.Alignment.CENTER,
@@ -666,33 +735,69 @@ def main(page: ft.Page):
                     spacing=3,
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                     controls=[
-                        ft.Icon(ic, size=21, color=ft.Colors.WHITE if active else "#b9a3d6"),
-                        ft.Text(lbl, size=11, weight=ft.FontWeight.BOLD if active else ft.FontWeight.NORMAL, color=ft.Colors.WHITE if active else "#b9a3d6"),
+                        ft.Icon(ic, size=20, color=ft.Colors.WHITE if active else "#b9a3d6"),
+                        ft.Text(lbl, size=10, weight=ft.FontWeight.BOLD if active else ft.FontWeight.NORMAL, color=ft.Colors.WHITE if active else "#b9a3d6"),
                     ],
                 ),
             )
         )
 
+    refresh_nav_item = ft.Container(
+        on_click=refresh_dashboard,
+        ink=True,
+        ink_color="#33ffffff",
+        border_radius=24,
+        padding=ft.Padding.symmetric(vertical=9, horizontal=10),
+        bgcolor="#220742",
+        border=ft.Border.all(1, "#7e22ce"),
+        alignment=ft.Alignment.CENTER,
+        content=ft.Column(
+            tight=True,
+            spacing=3,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Icon(ft.Icons.REFRESH_ROUNDED, size=20, color="#d34aff"),
+                ft.Text("تحديث", size=10, weight=ft.FontWeight.BOLD, color="#d8b4fe"),
+            ],
+        ),
+    )
+
     nav_bar = ft.Container(
-        margin=ft.Margin(left=14, right=14, bottom=12, top=4),
+        margin=ft.Margin(left=12, right=12, bottom=10, top=4),
         padding=ft.Padding.all(6),
         border_radius=30,
         gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=["#26084a", "#130326"]),
         border=ft.Border.all(1.5, "#9333ea"),
         shadow=ft.BoxShadow(blur_radius=24, spread_radius=1, color="#668b16ff", offset=ft.Offset(0, 6)),
-        content=ft.Row(spacing=4, controls=nav_items),
+        content=ft.Row(spacing=4, controls=nav_items + [refresh_nav_item]),
     )
 
-    app_view = ft.Column(visible=False, expand=True, spacing=0, controls=[
-        ft.Container(
+    scrollable_body = ft.ListView(
+        expand=True,
+        padding=ft.Padding(left=16, right=16, top=28, bottom=12),
+        controls=tabs,
+    )
+
+    app_view = ft.Container(
+        visible=False,
+        expand=True,
+        content=ft.Column(
             expand=True,
-            padding=ft.Padding(left=16, right=16, top=28, bottom=8),
-            alignment=ft.Alignment.TOP_CENTER,
-            content=ft.Column(scroll=ft.ScrollMode.AUTO, expand=True, controls=tabs),
+            spacing=0,
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            controls=[scrollable_body, nav_bar],
         ),
-        nav_bar,
-    ])
-    page.add(ft.SafeArea(expand=True, content=ft.Column(expand=True, spacing=0, controls=[login_view, app_view])))
+    )
+
+    page.add(
+        ft.SafeArea(
+            expand=True,
+            content=ft.Stack(
+                expand=True,
+                controls=[login_view, app_view],
+            ),
+        )
+    )
 
     async def init_app():
         if await load_session():
