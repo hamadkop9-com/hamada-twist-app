@@ -28,7 +28,9 @@ class RewardsController:
         self.redeeming_ids = set()
 
     def _open_dialog(self, dlg: ft.AlertDialog) -> None:
-        if hasattr(self.page, "open"):
+        if hasattr(self.page, "show_dialog"):
+            self.page.show_dialog(dlg)
+        elif hasattr(self.page, "open"):
             self.page.open(dlg)
         else:
             self.page.dialog = dlg
@@ -36,7 +38,9 @@ class RewardsController:
             self.page.update()
 
     def _close_dialog(self, dlg: ft.AlertDialog) -> None:
-        if hasattr(self.page, "close"):
+        if hasattr(self.page, "pop_dialog"):
+            self.page.pop_dialog()
+        elif hasattr(self.page, "close"):
             self.page.close(dlg)
         else:
             dlg.open = False
