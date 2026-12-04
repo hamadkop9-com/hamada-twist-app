@@ -101,6 +101,9 @@ def main(page: ft.Page):
     rewards_column = ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     history_column = ft.Column(spacing=10)
     history = ActivityHistory(history_column)
+    async def _trigger_refresh():
+        await refresh_dashboard()
+
     tasks_controller = TasksController(
         page=page,
         api_module=api,
@@ -111,7 +114,7 @@ def main(page: ft.Page):
         live_title=tasks_live_title,
         live_list=tasks_live_list,
         history=history,
-        on_completed_refresh=refresh_dashboard,
+        on_completed_refresh=_trigger_refresh,
     )
     tasks_running = False
     rewards_controller = RewardsController(
@@ -124,7 +127,7 @@ def main(page: ft.Page):
         live_title=rewards_live_title,
         copy_btn=copy_code_btn,
         history=history,
-        on_completed_refresh=refresh_dashboard,
+        on_completed_refresh=_trigger_refresh,
     )
     redeeming_ids = set()
     latest_rewards = []
