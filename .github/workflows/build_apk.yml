@@ -40,34 +40,36 @@ jobs:
         run: |
           flet --version
 
-      - name: Patch Flet AndroidManifest template to disable Impeller
-        run: |
-          python - << 'PY'
-          import site
-          from pathlib import Path
-
-          meta = '<meta-data android:name="io.flutter.embedding.android.EnableImpeller" android:value="false" />'
-          patched = 0
-          for sp in site.getsitepackages():
-              root = Path(sp)
-              if not root.exists():
-                  continue
-              for mf in root.rglob("AndroidManifest.xml"):
-                  txt = mf.read_text(encoding="utf-8", errors="ignore")
-                  if "<application" in txt and "EnableImpeller" not in txt:
-                      idx = txt.find(">", txt.find("<application"))
-                      if idx != -1:
-                          new_txt = txt[:idx+1] + "\n        " + meta + txt[idx+1:]
-                          mf.write_text(new_txt, encoding="utf-8")
-                          print("Patched:", mf)
-                          patched += 1
-          assert patched > 0, "No Flet AndroidManifest.xml template found to patch"
-          PY
-
       - name: Build Android APK
         working-directory: android_app
         run: |
           flet build apk --project "HamadaTwist" --org com.hamada.twist --verbose
+
+      - name: Disable Impeller in generated AndroidManifest and rebuild APK
+        working-directory: android_app
+        run: |
+          python - << 'PY'
+          from pathlib import Path
+          import shutil, subprocess
+
+          manifest = Path("build/flutter/android/app/src/main/AndroidManifest.xml")
+          assert manifest.is_file(), f"Manifest not found at {manifest}"
+          txt = manifest.read_text(encoding="utf-8")
+          meta = '<meta-data android:name="io.flutter.embedding.android.EnableImpeller" android:value="false" />'
+          if "EnableImpeller" not in txt:
+              idx = txt.find(">", txt.find("<application"))
+              assert idx != -1, "<application tag not found"
+              txt = txt[:idx+1] + "\n        " + meta + txt[idx+1:]
+              manifest.write_text(txt, encoding="utf-8")
+              print("Updated AndroidManifest.xml with EnableImpeller=false")
+
+          subprocess.run(["flutter", "build", "apk", "--release"], cwd="build/flutter", check=True)
+          built_apk = Path("build/flutter/build/app/outputs/flutter-apk/app-release.apk")
+          assert built_apk.is_file(), f"Rebuilt APK not found at {built_apk}"
+          for target in Path("build/apk").glob("*.apk"):
+              shutil.copy2(built_apk, target)
+              print("Replaced artifact APK:", target)
+          PY
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
