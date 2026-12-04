@@ -536,21 +536,44 @@ def main(page: ft.Page):
         await send_ui({"type": "logged_out"})
         page.update()
 
-    page.bgcolor = "#071522"
+    page.bgcolor = "#090016"
+    page.theme = ft.Theme(color_scheme_seed="#8b16ff")
     page.padding = 0
-    history_column = ft.Column(spacing=8)
-    account_info_text = ft.Text("رقم الهاتف: --", size=14, color="#a9c9dc")
+    history_column = ft.Column(spacing=10)
+    account_info_text = ft.Text("رقم الهاتف: --", size=14, color="#e6d7f7")
+    otp_phone_hint = ft.Text("", size=12, color="#d8b4fe", text_align=ft.TextAlign.CENTER)
+    home_balance_text = ft.Text("-- Coins", size=28, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)
 
+    def show_phone_step(e=None):
+        phone_step_col.visible = True
+        otp_step_col.visible = False
+        code_input.value = ""
+        status_text.value = ""
+        page.update()
+
+    def show_otp_step():
+        otp_phone_hint.value = f"أدخل الكود المرسل إلى: {(phone_input.value or '').strip()}"
+        phone_step_col.visible = False
+        otp_step_col.visible = True
+        page.update()
     async def send_ui(data):
         t = data.get("type")
-        if t == "authenticated":
+        if t == "balance":
+            bal = data.get("balance", "--")
+            home_balance_text.value = f"{bal:,} Coins" if isinstance(bal, int) else f"{bal} Coins"
+            page.update()
+        elif t == "otp_sent":
+            show_otp_step()
+        elif t == "authenticated":
             login_view.visible = False
             app_view.visible = True
+            show_phone_step()
             account_info_text.value = f"رقم الهاتف: {session.get('phone', 'غير متاح')}"
             page.update()
         elif t in ("logged_out", "auth_required"):
             app_view.visible = False
             login_view.visible = True
+            show_phone_step()
             history_column.controls.clear()
             page.update()
         elif t == "profile":
@@ -569,40 +592,37 @@ def main(page: ft.Page):
             items = await api.get_twist_history(APP_USER_ID, session)
             history_column.controls.clear()
             if not items:
-                history_column.controls.append(ft.Text("لا توجد عمليات سابقة.", size=12, color="#a9c9dc"))
+                history_column.controls.append(ft.Text("لا توجد عمليات سابقة.", size=12, color="#b9a3d6"))
             for item in items:
-                history_column.controls.append(ft.Container(padding=12, border_radius=14, bgcolor="#102b40", border=ft.Border.all(1, "#1b5878"), content=ft.Column(spacing=4, controls=[ft.Text(str(item.get("description") or "عملية Coins"), weight=ft.FontWeight.BOLD, size=13), ft.Text(f"المبلغ: {item.get('amount', 0)} | النوع: {item.get('direction', '')}", size=12, color=ft.Colors.GREEN_300), ft.Text(f"التاريخ: {item.get('date', '')}", size=11, color="#a9c9dc")])))
+                history_column.controls.append(ft.Container(padding=14, border_radius=16, gradient=ft.LinearGradient(colors=["#27084d", "#16052e"]), border=ft.Border.all(1, "#6b21a8"), content=ft.Column(spacing=4, controls=[ft.Text(str(item.get("description") or "عملية Coins"), weight=ft.FontWeight.BOLD, size=14), ft.Text(f"المبلغ: {item.get('amount', 0)} | النوع: {item.get('direction', '')}", size=12, color="#d34aff"), ft.Text(f"التاريخ: {item.get('date', '')}", size=11, color="#b9a3d6")])))
             status_text.value = "تم تحديث سجل العمليات."
         except Exception as ex:
             status_text.value = f"تعذر تحميل سجل العمليات: {ex}"
         page.update()
 
-    def styled_btn(text, on_click, bg="#168bd0"):
-        return ft.Button(
-            content=ft.Text(text, weight=ft.FontWeight.BOLD),
-            on_click=on_click,
-            style=ft.ButtonStyle(
-                bgcolor=bg,
-                color=ft.Colors.WHITE,
-                overlay_color="#58dcff33",
-                shadow_color="#087acb",
-                elevation=4,
-                shape=ft.RoundedRectangleBorder(radius=14),
-                padding=ft.Padding.symmetric(horizontal=16, vertical=14),
-            ),
-        )
+    def gradient_btn(text, on_click, colors=None, icon=None, outlined=False):
+        c_list = colors or ["#8b16ff", "#d34aff"]
+        row_items = ([ft.Icon(icon, size=20, color=ft.Colors.WHITE)] if icon else []) + [ft.Text(text, size=15, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)]
+        return ft.Container(on_click=on_click, ink=True, ink_color="#44ffffff", border_radius=28, padding=ft.Padding.symmetric(horizontal=22, vertical=16), bgcolor="#1c0738" if outlined else None, gradient=None if outlined else ft.LinearGradient(begin=ft.Alignment.CENTER_LEFT, end=ft.Alignment.CENTER_RIGHT, colors=c_list), border=ft.Border.all(1.5, "#9333ea" if outlined else "#44ffffff"), shadow=None if outlined else ft.BoxShadow(blur_radius=20, spread_radius=1, color="#778b16ff", offset=ft.Offset(0, 6)), alignment=ft.Alignment.CENTER, content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, vertical_alignment=ft.CrossAxisAlignment.CENTER, spacing=8, controls=row_items))
+    def logo_badge(size=64, font_size=34):
+        return ft.Container(width=size, height=size, border_radius=20, gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=["#e34cff", "#6500e9"]), shadow=ft.BoxShadow(blur_radius=24, color="#889b20ff"), alignment=ft.Alignment.CENTER, content=ft.Text("✦", size=font_size, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE))
 
-    phone_input.border_radius = 12
-    phone_input.bgcolor = "#071c2b"
-    code_input.border_radius = 12
-    code_input.bgcolor = "#071c2b"
+    for fld in (phone_input, code_input):
+        fld.border_radius = 16
+        fld.bgcolor = "#100224"
+        fld.border_color = "#6b21a8"
+        fld.focused_border_color = "#d34aff"
+        fld.cursor_color = "#d34aff"
+        fld.label_style = ft.TextStyle(color="#b9a3d6", size=13)
 
-    login_view = ft.Container(visible=True, expand=True, padding=20, alignment=ft.Alignment.CENTER, content=ft.Container(padding=22, border_radius=24, bgcolor="#102b40", border=ft.Border.all(1, "#247da8"), content=ft.Column(tight=True, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("✦ Hamada Twist", size=26, weight=ft.FontWeight.BOLD, color="#58dcff", text_align=ft.TextAlign.CENTER), ft.Text("سجّل دخولك بحساب Twist للبدء", size=13, color="#a9c9dc", text_align=ft.TextAlign.CENTER), phone_input, styled_btn("إرسال كود التحقق", on_send_code, bg="#087acb"), code_input, styled_btn("تأكيد الدخول", on_verify_code, bg="#168bd0"), status_text])))
+    phone_step_col = ft.Column(visible=True, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[phone_input, gradient_btn("إرسال كود التحقق", on_send_code, icon=ft.Icons.SEND_ROUNDED)])
+    otp_step_col = ft.Column(visible=False, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[otp_phone_hint, code_input, gradient_btn("تأكيد الدخول", on_verify_code, icon=ft.Icons.LOGIN_ROUNDED), gradient_btn("تغيير رقم الموبايل", show_phone_step, icon=ft.Icons.ARROW_FORWARD_ROUNDED, outlined=True)])
+    login_view = ft.Container(visible=True, expand=True, padding=20, gradient=ft.RadialGradient(center=ft.Alignment.TOP_LEFT, radius=1.4, colors=["#320b5e", "#090016"]), alignment=ft.Alignment.CENTER, content=ft.Container(padding=24, border_radius=26, gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=["#2b0757", "#140429"]), border=ft.Border.all(1, "#7e22ce"), shadow=ft.BoxShadow(blur_radius=30, color="#66000000"), content=ft.Column(tight=True, spacing=15, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[logo_badge(68, 36)]), ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=6, controls=[ft.Text("Hamada", size=26, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE), ft.Text("Twist", size=26, weight=ft.FontWeight.BOLD, italic=True, color="#d35aff")]), ft.Text("اكسب .. اجمع .. استبدل", size=12, color="#b9a3d6", text_align=ft.TextAlign.CENTER), ft.Divider(height=6, color="#3b1266"), phone_step_col, otp_step_col, status_text])))
 
-    home_tab = ft.Column(visible=True, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Container(padding=20, border_radius=20, bgcolor="#102b40", border=ft.Border.all(1, "#247da8"), content=ft.Column(spacing=8, controls=[ft.Text("رصيدك الحالي", size=14, color="#a9c9dc"), balance_text])), styled_btn("تحديث البيانات", refresh_dashboard, bg="#168bd0"), status_text])
-    tasks_tab = ft.Column(visible=False, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Row(spacing=10, controls=[ft.Container(expand=True, content=styled_btn("تحديث المهام", refresh_dashboard, bg="#1b5878")), ft.Container(expand=True, content=styled_btn("تنفيذ المهام", on_execute_tasks, bg="#168bd0"))]), status_text, tasks_column])
-    rewards_tab = ft.Column(visible=False, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[styled_btn("تحديث الباقات", refresh_dashboard, bg="#168bd0"), status_text, rewards_column])
-    account_tab = ft.Column(visible=False, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Container(padding=16, border_radius=18, bgcolor="#102b40", border=ft.Border.all(1, "#247da8"), content=ft.Column(spacing=8, controls=[ft.Text("بيانات الحساب", size=16, weight=ft.FontWeight.BOLD, color="#58dcff"), account_info_text])), styled_btn("تحديث سجل العمليات", on_load_history, bg="#1b5878"), styled_btn("تسجيل الخروج", on_logout, bg="#8e1b3e"), status_text, history_column])
+    home_tab = ft.Column(visible=True, spacing=16, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Container(padding=24, border_radius=24, gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=["#3b0a75", "#180533"]), border=ft.Border.all(1.5, "#9333ea"), shadow=ft.BoxShadow(blur_radius=24, color="#558b16ff"), content=ft.Column(horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8, controls=[ft.Text("رصيدك الحالي", size=14, color="#d8b4fe"), home_balance_text])), gradient_btn("تحديث البيانات", refresh_dashboard, icon=ft.Icons.SYNC_ROUNDED), status_text])
+    tasks_tab = ft.Column(visible=False, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Row(spacing=10, controls=[ft.Container(expand=True, content=gradient_btn("تحديث", refresh_dashboard, icon=ft.Icons.REFRESH_ROUNDED, outlined=True)), ft.Container(expand=True, content=gradient_btn("تنفيذ المهام", on_execute_tasks, icon=ft.Icons.ROCKET_LAUNCH_ROUNDED))]), status_text, tasks_column])
+    rewards_tab = ft.Column(visible=False, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[gradient_btn("تحديث الباقات", refresh_dashboard, icon=ft.Icons.CARD_GIFTCARD_ROUNDED), status_text, rewards_column])
+    account_tab = ft.Column(visible=False, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Container(padding=18, border_radius=20, gradient=ft.LinearGradient(colors=["#2b0757", "#16052e"]), border=ft.Border.all(1, "#7e22ce"), content=ft.Column(spacing=8, controls=[ft.Text("بيانات الحساب", size=16, weight=ft.FontWeight.BOLD, color="#d35aff"), account_info_text])), gradient_btn("تحديث السجل", on_load_history, icon=ft.Icons.HISTORY_ROUNDED, outlined=True), gradient_btn("تسجيل الخروج", on_logout, colors=["#9f1239", "#e11d48"], icon=ft.Icons.LOGOUT_ROUNDED), status_text, history_column])
     tabs = [home_tab, tasks_tab, rewards_tab, account_tab]
 
     def on_nav_change(e):
@@ -613,19 +633,8 @@ def main(page: ft.Page):
             page.run_task(on_load_history)
         page.update()
 
-    nav_bar = ft.NavigationBar(
-        bgcolor="#102b40",
-        selected_index=0,
-        on_change=on_nav_change,
-        label_behavior=ft.NavigationBarLabelBehavior.ONLY_SHOW_SELECTED,
-        indicator_color="#247da8",
-        indicator_shape=ft.RoundedRectangleBorder(radius=14),
-        overlay_color="#58dcff33",
-        elevation=8,
-        shadow_color="#087acb",
-        animation_duration=250,
-        destinations=[ft.NavigationBarDestination(icon=ft.Icons.HOME_ROUNDED, label="الرئيسية"), ft.NavigationBarDestination(icon=ft.Icons.TASK_ALT_ROUNDED, label="المهام"), ft.NavigationBarDestination(icon=ft.Icons.CARD_GIFTCARD_ROUNDED, label="المكافآت"), ft.NavigationBarDestination(icon=ft.Icons.PERSON_ROUNDED, label="حسابي")])
-    app_view = ft.Column(visible=False, expand=True, spacing=0, controls=[ft.Container(padding=ft.Padding.symmetric(horizontal=18, vertical=14), bgcolor="#102b40", content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Text("✦ Hamada Twist", size=20, weight=ft.FontWeight.BOLD, color="#58dcff"), balance_text])), ft.Container(expand=True, padding=16, content=ft.Column(scroll=ft.ScrollMode.AUTO, expand=True, controls=tabs)), nav_bar])
+    nav_bar = ft.NavigationBar(bgcolor="#140429", indicator_color="#4c1d95", selected_index=0, on_change=on_nav_change, destinations=[ft.NavigationBarDestination(icon=ft.Icons.HOME_ROUNDED, label="الرئيسية"), ft.NavigationBarDestination(icon=ft.Icons.TASK_ALT_ROUNDED, label="المهام"), ft.NavigationBarDestination(icon=ft.Icons.CARD_GIFTCARD_ROUNDED, label="المكافآت"), ft.NavigationBarDestination(icon=ft.Icons.PERSON_ROUNDED, label="حسابي")])
+    app_view = ft.Column(visible=False, expand=True, spacing=0, controls=[ft.Container(padding=ft.Padding.symmetric(horizontal=18, vertical=14), bgcolor="#120326", border=ft.Border(bottom=ft.BorderSide(1, "#3b1266")), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Row(spacing=10, controls=[logo_badge(44, 22), ft.Column(spacing=1, controls=[ft.Row(spacing=4, controls=[ft.Text("Hamada", size=18, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE), ft.Text("Twist", size=18, weight=ft.FontWeight.BOLD, italic=True, color="#d35aff")]), ft.Text("اكسب .. اجمع .. استبدل", size=10, color="#b9a3d6")])]), ft.Container(on_click=refresh_dashboard, width=40, height=40, border_radius=20, bgcolor="#1e073d", border=ft.Border.all(1, "#6b21a8"), alignment=ft.Alignment.CENTER, content=ft.Icon(ft.Icons.REFRESH_ROUNDED, color="#d35aff", size=20))])), ft.Container(expand=True, padding=16, alignment=ft.Alignment.TOP_CENTER, content=ft.Column(scroll=ft.ScrollMode.AUTO, expand=True, controls=tabs)), nav_bar])
     page.add(ft.SafeArea(expand=True, content=ft.Column(expand=True, spacing=0, controls=[login_view, app_view])))
 
     async def init_app():
