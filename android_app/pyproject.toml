@@ -8,6 +8,5 @@ requires-python = ">=3.10"
 org = "com.hamada.twist"
 product = "Hamada Twist"
 
-[[tool.flet.android.manifest_application.meta_data]]
-name = "io.flutter.embedding.android.EnableImpeller"
-value = "false"
+[tool.flet.android.manifest_application.meta_data]
+"io.flutter.embedding.android.EnableImpeller" = "false"
