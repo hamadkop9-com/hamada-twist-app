@@ -545,8 +545,34 @@ def main(page: ft.Page):
     ).resolve()
 
     html_file = assets_dir / "index.html"
-    if not html_file.is_file():
-        raise FileNotFoundError(f"ملف الواجهة غير موجود: {html_file}")
+    css_file = assets_dir / "style.css"
+    js_file = assets_dir / "app.js"
+    for f in (html_file, css_file, js_file):
+        if not f.is_file():
+            raise FileNotFoundError(f"ملف الواجهة غير موجود: {f}")
+
+    raw_html = html_file.read_text(encoding="utf-8")
+    raw_css = css_file.read_text(encoding="utf-8")
+    raw_js = js_file.read_text(encoding="utf-8")
+    bundled_html = raw_html.replace(
+        '<link rel="stylesheet" href="style.css">',
+        f"<style>{raw_css}</style>",
+    ).replace(
+        '<script src="app.js"></script>',
+        f"<script>{raw_js}</script>",
+    )
+
+    diag_text = ft.Text(
+        "DIAG: initializing webview...",
+        size=11,
+        color=ft.Colors.AMBER_300,
+        selectable=True,
+    )
+
+    def set_diag(msg: str):
+        print(f"WEBVIEW DIAG: {msg}", flush=True)
+        diag_text.value = f"DIAG: {msg}"
+        page.update()
 
     web_ready = False
     pending_ui = []
@@ -564,7 +590,7 @@ def main(page: ft.Page):
         message = getattr(e, "message", "")
         prefix = "HAMADA:"
         if not message.startswith(prefix):
-            print(f"WEBVIEW CONSOLE: {message}", flush=True)
+            set_diag(f"console: {message[:120]}")
             return
 
         try:
@@ -576,9 +602,9 @@ def main(page: ft.Page):
             return
 
         action = payload.get("action")
-
         if action == "ready":
             web_ready = True
+            set_diag("JS bridge ready!")
             await send_ui({"type": "bridge", "status": "connected"})
             queued = pending_ui[:]
             pending_ui.clear()
@@ -668,34 +694,35 @@ def main(page: ft.Page):
             await on_logout(None)
 
     webview = fwv.WebView(
-        url=html_file.as_uri(),
         expand=True,
-        bgcolor="#090016",
         on_console_message=on_web_console,
-        on_page_started=lambda e: print(
-            f"WEBVIEW PAGE STARTED: {getattr(e, 'data', '')}",
-            flush=True,
-        ),
-        on_page_ended=lambda e: print(
-            f"WEBVIEW PAGE ENDED: {getattr(e, 'data', '')}",
-            flush=True,
-        ),
-        on_web_resource_error=lambda e: print(
-            f"WEBVIEW RESOURCE ERROR: {getattr(e, 'data', '')}",
-            flush=True,
-        ),
+        on_page_started=lambda e: set_diag(f"started: {getattr(e, 'data', '')}"),
+        on_page_ended=lambda e: set_diag(f"ended: {getattr(e, 'data', '')}"),
+        on_web_resource_error=lambda e: set_diag(f"res_err: {getattr(e, 'data', '')}"),
     )
 
     page.padding = 0
     page.add(
         ft.SafeArea(
-            content=webview,
+            content=ft.Column(
+                controls=[
+                    ft.Container(
+                        content=diag_text,
+                        padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                        bgcolor="#1b0b2e",
+                    ),
+                    webview,
+                ],
+                spacing=0,
+                expand=True,
+            ),
             expand=True,
         )
     )
 
-
     async def init_app():
+        await asyncio.sleep(0.2)
+        await webview.load_html(bundled_html)
         if await load_session():
             await send_ui({"type": "authenticated"})
             await refresh_dashboard()
