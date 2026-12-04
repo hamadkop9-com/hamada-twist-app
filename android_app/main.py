@@ -3,7 +3,6 @@ import asyncio
 import os
 from pathlib import Path
 import flet as ft
-import flet_webview as fwv
 import flet_secure_storage as fss
 import twist_api as api
 
@@ -537,189 +536,74 @@ def main(page: ft.Page):
         await send_ui({"type": "logged_out"})
         page.update()
 
-    assets_dir = Path(
-        os.environ.get(
-            "FLET_ASSETS_DIR",
-            str(Path(__file__).parent / "assets")
-        )
-    ).resolve()
-
-    html_file = assets_dir / "index.html"
-    css_file = assets_dir / "style.css"
-    js_file = assets_dir / "app.js"
-    for f in (html_file, css_file, js_file):
-        if not f.is_file():
-            raise FileNotFoundError(f"ملف الواجهة غير موجود: {f}")
-
-    raw_html = html_file.read_text(encoding="utf-8")
-    raw_css = css_file.read_text(encoding="utf-8")
-    raw_js = js_file.read_text(encoding="utf-8")
-    bundled_html = raw_html.replace(
-        '<link rel="stylesheet" href="style.css">',
-        f"<style>{raw_css}</style>",
-    ).replace(
-        '<script src="app.js"></script>',
-        f"<script>{raw_js}</script>",
-    )
-
-    diag_text = ft.Text(
-        "DIAG: initializing webview...",
-        size=11,
-        color=ft.Colors.AMBER_300,
-        selectable=True,
-    )
-
-    def set_diag(msg: str):
-        print(f"WEBVIEW DIAG: {msg}", flush=True)
-        diag_text.value = f"DIAG: {msg}"
-        page.update()
-
-    web_ready = False
-    pending_ui = []
+    page.bgcolor = "#090016"
+    page.padding = 0
+    history_column = ft.Column(spacing=8)
+    account_info_text = ft.Text("رقم الهاتف: --", size=14, color="#b9a3d6")
 
     async def send_ui(data):
-        if not web_ready:
-            pending_ui.append(data)
-            return
-        encoded = json.dumps(data, ensure_ascii=False)
-        argument = json.dumps(encoded, ensure_ascii=False)
-        await webview.run_javascript(f"window.hamadaReceive({argument});")
+        t = data.get("type")
+        if t == "authenticated":
+            login_view.visible = False
+            app_view.visible = True
+            account_info_text.value = f"رقم الهاتف: {session.get('phone', 'غير متاح')}"
+            page.update()
+        elif t in ("logged_out", "auth_required"):
+            app_view.visible = False
+            login_view.visible = True
+            history_column.controls.clear()
+            page.update()
+        elif t == "profile":
+            p = data.get("profile") or {}
+            account_info_text.value = f"رقم الهاتف: {p.get('phone') or session.get('phone', 'غير متاح')}\nالرصيد: {p.get('balance', '--')} Coins\nإجمالي المهام: {p.get('totalTasks', '--')}"
+            page.update()
 
-    async def on_web_console(e):
-        nonlocal web_ready, latest_rewards
-        message = getattr(e, "message", "")
-        prefix = "HAMADA:"
-        if not message.startswith(prefix):
-            set_diag(f"console: {message[:120]}")
+    async def on_load_history(e=None):
+        if not session:
+            status_text.value = "سجّل الدخول أولاً."
+            page.update()
             return
-
+        status_text.value = "جاري تحميل سجل العمليات..."
+        page.update()
         try:
-            payload = json.loads(message[len(prefix):])
-        except Exception:
-            return
+            items = await api.get_twist_history(APP_USER_ID, session)
+            history_column.controls.clear()
+            if not items:
+                history_column.controls.append(ft.Text("لا توجد عمليات سابقة.", size=12, color="#b9a3d6"))
+            for item in items:
+                history_column.controls.append(ft.Container(padding=12, border_radius=14, bgcolor="#16052e", border=ft.Border.all(1, "#54208b"), content=ft.Column(spacing=4, controls=[ft.Text(str(item.get("description") or "عملية Coins"), weight=ft.FontWeight.BOLD, size=13), ft.Text(f"المبلغ: {item.get('amount', 0)} | النوع: {item.get('direction', '')}", size=12, color=ft.Colors.GREEN_300), ft.Text(f"التاريخ: {item.get('date', '')}", size=11, color="#b9a3d6")])))
+            status_text.value = "تم تحديث سجل العمليات."
+        except Exception as ex:
+            status_text.value = f"تعذر تحميل سجل العمليات: {ex}"
+        page.update()
 
-        if not isinstance(payload, dict):
-            return
+    def styled_btn(text, on_click, bg="#8b16ff"):
+        return ft.Button(content=ft.Text(text, weight=ft.FontWeight.BOLD), on_click=on_click, style=ft.ButtonStyle(bgcolor=bg, color=ft.Colors.WHITE, shape=ft.RoundedRectangleBorder(radius=14), padding=ft.Padding.symmetric(horizontal=16, vertical=14)))
 
-        action = payload.get("action")
-        if action == "ready":
-            web_ready = True
-            set_diag("JS bridge ready!")
-            await send_ui({"type": "bridge", "status": "connected"})
-            queued = pending_ui[:]
-            pending_ui.clear()
-            for item in queued:
-                await send_ui(item)
+    phone_input.border_radius = 12
+    phone_input.bgcolor = "#120326"
+    code_input.border_radius = 12
+    code_input.bgcolor = "#120326"
 
-        elif action == "send_code":
-            await on_send_code(None, payload.get("phone"))
+    login_view = ft.Container(visible=True, expand=True, padding=20, alignment=ft.Alignment.CENTER, content=ft.Container(padding=22, border_radius=24, bgcolor="#16052e", border=ft.Border.all(1, "#7622bd"), content=ft.Column(tight=True, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("✦ Hamada Twist", size=26, weight=ft.FontWeight.BOLD, color="#d35aff", text_align=ft.TextAlign.CENTER), ft.Text("سجّل دخولك بحساب Twist للبدء", size=13, color="#b9a3d6", text_align=ft.TextAlign.CENTER), phone_input, styled_btn("إرسال كود التحقق", on_send_code, bg="#6500e9"), code_input, styled_btn("تأكيد الدخول", on_verify_code, bg="#8b16ff"), status_text])))
 
-        elif action == "verify_code":
-            await on_verify_code(
-                None,
-                payload.get("phone"),
-                payload.get("code"),
-            )
+    home_tab = ft.Column(visible=True, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Container(padding=20, border_radius=20, bgcolor="#16052e", border=ft.Border.all(1, "#7622bd"), content=ft.Column(spacing=8, controls=[ft.Text("رصيدك الحالي", size=14, color="#b9a3d6"), balance_text])), styled_btn("تحديث البيانات", refresh_dashboard, bg="#8b16ff"), status_text])
+    tasks_tab = ft.Column(visible=False, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Row(spacing=10, controls=[ft.Container(expand=True, content=styled_btn("تحديث المهام", refresh_dashboard, bg="#54208b")), ft.Container(expand=True, content=styled_btn("تنفيذ المهام", on_execute_tasks, bg="#8b16ff"))]), status_text, tasks_column])
+    rewards_tab = ft.Column(visible=False, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[styled_btn("تحديث الباقات", refresh_dashboard, bg="#8b16ff"), status_text, rewards_column])
+    account_tab = ft.Column(visible=False, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Container(padding=16, border_radius=18, bgcolor="#16052e", border=ft.Border.all(1, "#7622bd"), content=ft.Column(spacing=8, controls=[ft.Text("بيانات الحساب", size=16, weight=ft.FontWeight.BOLD, color="#d35aff"), account_info_text])), styled_btn("تحديث سجل العمليات", on_load_history, bg="#54208b"), styled_btn("تسجيل الخروج", on_logout, bg="#8e1b3e"), status_text, history_column])
+    tabs = [home_tab, tasks_tab, rewards_tab, account_tab]
 
-        elif action == "refresh":
-            await refresh_dashboard()
+    def on_nav_change(e):
+        idx = int(e.control.selected_index)
+        for i, tab in enumerate(tabs):
+            tab.visible = (i == idx)
+        if idx == 3 and not history_column.controls:
+            page.run_task(on_load_history)
+        page.update()
 
-        elif action == "execute_tasks":
-            await on_execute_tasks(None)
-
-        elif action == "redeem_reward":
-            if not session:
-                await send_ui({
-                    "type": "status",
-                    "message": "سجّل الدخول أولاً."
-                })
-                return
-
-            reward_id = str(payload.get("reward_id") or "").strip()
-            if not reward_id:
-                await send_ui({
-                    "type": "status",
-                    "message": "معرّف الباقة غير صحيح."
-                })
-                return
-
-            try:
-                data = await api.get_twist_rewards(APP_USER_ID, session)
-                latest_rewards = data.get("items", [])
-                item = next(
-                    (
-                        reward for reward in latest_rewards
-                        if str(reward.get("id") or "").strip() == reward_id
-                    ),
-                    None,
-                )
-
-                if item is None:
-                    await send_ui({
-                        "type": "status",
-                        "message": "الباقة غير موجودة أو لم تعد متاحة."
-                    })
-                    return
-
-                await on_redeem_reward(None, item)
-            except Exception as ex:
-                print(f"Redeem bridge error: {ex}")
-                await send_ui({
-                    "type": "status",
-                    "message": "تعذر تحميل الباقة. حاول مرة أخرى."
-                })
-
-        elif action == "history":
-            if not session:
-                await send_ui({
-                    "type": "status",
-                    "message": "سجّل الدخول أولاً."
-                })
-                return
-
-            try:
-                items = await api.get_twist_history(APP_USER_ID, session)
-                await send_ui({
-                    "type": "history",
-                    "items": items,
-                })
-            except Exception as ex:
-                print(f"History bridge error: {ex}")
-                await send_ui({
-                    "type": "status",
-                    "message": "تعذر تحميل سجل العمليات حالياً."
-                })
-
-        elif action == "logout":
-            await on_logout(None)
-
-    webview = fwv.WebView(
-        url=html_file.as_uri(),
-        expand=True,
-        on_console_message=on_web_console,
-        on_page_started=lambda e: set_diag(f"started: {getattr(e, 'data', '')}"),
-        on_page_ended=lambda e: set_diag(f"ended: {getattr(e, 'data', '')}"),
-        on_web_resource_error=lambda e: set_diag(f"res_err: {getattr(e, 'data', '')}"),
-    )
-
-    page.padding = 0
-    page.add(
-        ft.SafeArea(
-            content=ft.Column(
-                controls=[
-                    ft.Container(
-                        content=diag_text,
-                        padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-                        bgcolor="#1b0b2e",
-                    ),
-                    webview,
-                ],
-                spacing=0,
-                expand=True,
-            ),
-            expand=True,
-        )
-    )
+    nav_bar = ft.NavigationBar(bgcolor="#16052e", selected_index=0, on_change=on_nav_change, destinations=[ft.NavigationBarDestination(icon=ft.Icons.HOME_ROUNDED, label="الرئيسية"), ft.NavigationBarDestination(icon=ft.Icons.TASK_ALT_ROUNDED, label="المهام"), ft.NavigationBarDestination(icon=ft.Icons.CARD_GIFTCARD_ROUNDED, label="المكافآت"), ft.NavigationBarDestination(icon=ft.Icons.PERSON_ROUNDED, label="حسابي")])
+    app_view = ft.Column(visible=False, expand=True, spacing=0, controls=[ft.Container(padding=ft.Padding.symmetric(horizontal=18, vertical=14), bgcolor="#16052e", content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Text("✦ Hamada Twist", size=20, weight=ft.FontWeight.BOLD, color="#d35aff"), balance_text])), ft.Container(expand=True, padding=16, content=ft.Column(scroll=ft.ScrollMode.AUTO, expand=True, controls=tabs)), nav_bar])
+    page.add(ft.SafeArea(expand=True, content=ft.Column(expand=True, spacing=0, controls=[login_view, app_view])))
 
     async def init_app():
         if await load_session():
