@@ -44,13 +44,13 @@ def main(page: ft.Page):
     session = {}
 
     status_text = ft.Text("", size=13, color=ft.Colors.AMBER_300)
-    tasks_spinner = ft.ProgressRing(width=20, height=20, stroke_width=2.5, color="#d34aff", visible=False)
+    tasks_spinner = ft.ProgressRing(width=20, height=20, stroke_width=2.5, color="#00d2ff", visible=False)
     tasks_live_title = ft.Text("", size=14, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)
     tasks_live_list = ft.Column(spacing=6)
-    tasks_live_box = ft.Container(visible=False, padding=14, border_radius=18, gradient=ft.LinearGradient(colors=["#2e095c", "#16052e"]), border=ft.Border.all(1.5, "#9333ea"), content=ft.Column(spacing=8, controls=[ft.Row(spacing=10, controls=[tasks_spinner, tasks_live_title]), tasks_live_list]))
-    rewards_spinner = ft.ProgressRing(width=20, height=20, stroke_width=2.5, color="#d34aff", visible=False)
+    tasks_live_box = ft.Container(visible=False, padding=14, border_radius=18, gradient=ft.LinearGradient(colors=["#09265e", "#051638"]), border=ft.Border.all(1.5, "#0ea5e9"), content=ft.Column(spacing=8, controls=[ft.Row(spacing=10, controls=[tasks_spinner, tasks_live_title]), tasks_live_list]))
+    rewards_spinner = ft.ProgressRing(width=20, height=20, stroke_width=2.5, color="#00d2ff", visible=False)
     rewards_live_title = ft.Text("", size=14, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)
-    rewards_live_box = ft.Container(visible=False, padding=14, border_radius=18, gradient=ft.LinearGradient(colors=["#2e095c", "#16052e"]), border=ft.Border.all(1.5, "#9333ea"), content=ft.Row(spacing=10, controls=[rewards_spinner, rewards_live_title]))
+    rewards_live_box = ft.Container(visible=False, padding=14, border_radius=18, gradient=ft.LinearGradient(colors=["#09265e", "#051638"]), border=ft.Border.all(1.5, "#0ea5e9"), content=ft.Row(spacing=10, controls=[rewards_spinner, rewards_live_title]))
     balance_text = ft.Text(
         "الرصيد: --",
         size=20,
@@ -153,12 +153,12 @@ def main(page: ft.Page):
     def render_rewards(items):
         rewards_column.controls.clear()
         if not items:
-            rewards_column.controls.append(ft.Text("لا توجد باقات متاحة حاليًا.", color="#b9a3d6"))
+            rewards_column.controls.append(ft.Text("لا توجد باقات متاحة حاليًا.", color="#93c5fd"))
         for item in items:
             cost = item.get("cost", 0)
             can_redeem = bool(item.get("can_afford", False)) and bool(item.get("available", False))
-            btn = ft.Container(on_click=(lambda e, pkg=item: page.run_task(on_redeem_reward, e, pkg)) if can_redeem else None, ink=can_redeem, ink_color="#44ffffff", border_radius=24, padding=ft.Padding.symmetric(horizontal=18, vertical=13), bgcolor="#24113d" if not can_redeem else None, gradient=ft.LinearGradient(colors=["#8b16ff", "#d34aff"]) if can_redeem else None, border=ft.Border.all(1, "#9333ea" if can_redeem else "#4c1d95"), alignment=ft.Alignment.CENTER, content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=8, controls=[ft.Icon(ft.Icons.CARD_GIFTCARD_ROUNDED if can_redeem else ft.Icons.LOCK_ROUNDED, size=18, color=ft.Colors.WHITE if can_redeem else "#9ca3af"), ft.Text("استبدال الباقة" if can_redeem else "الرصيد غير كافٍ أو غير متاحة", size=14, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE if can_redeem else "#9ca3af")]))
-            rewards_column.controls.append(ft.Container(padding=16, border_radius=20, gradient=ft.LinearGradient(colors=["#27084d", "#15042b"]), border=ft.Border.all(1.2, "#7e22ce"), content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text(item.get("name", "باقة"), weight=ft.FontWeight.BOLD, size=16, color=ft.Colors.WHITE), ft.Text(item.get("category", ""), size=12, color="#d34aff"), ft.Text(f"التكلفة: {cost:,} Coins" if isinstance(cost, int) else f"التكلفة: {cost} Coins", size=13, weight=ft.FontWeight.BOLD, color=ft.Colors.GREEN_300), ft.Text(item.get("description", ""), size=12, color="#d8b4fe"), btn])))
+            btn = ft.Container(on_click=(lambda e, pkg=item: page.run_task(on_redeem_reward, e, pkg)) if can_redeem else None, ink=can_redeem, ink_color="#44ffffff", border_radius=24, padding=ft.Padding.symmetric(horizontal=18, vertical=13), bgcolor="#0b224a" if not can_redeem else None, gradient=ft.LinearGradient(colors=["#0066ff", "#00d2ff"]) if can_redeem else None, border=ft.Border.all(1, "#0ea5e9" if can_redeem else "#1e3a8a"), alignment=ft.Alignment.CENTER, content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=8, controls=[ft.Icon(ft.Icons.CARD_GIFTCARD_ROUNDED if can_redeem else ft.Icons.LOCK_ROUNDED, size=18, color=ft.Colors.WHITE if can_redeem else "#9ca3af"), ft.Text("استبدال الباقة" if can_redeem else "الرصيد غير كافٍ أو غير متاحة", size=14, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE if can_redeem else "#9ca3af")]))
+            rewards_column.controls.append(ft.Container(padding=16, border_radius=20, gradient=ft.LinearGradient(colors=["#071f4d", "#051433"]), border=ft.Border.all(1.2, "#0284c7"), content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text(item.get("name", "باقة"), weight=ft.FontWeight.BOLD, size=16, color=ft.Colors.WHITE), ft.Text(item.get("category", ""), size=12, color="#00d2ff"), ft.Text(f"التكلفة: {cost:,} Coins" if isinstance(cost, int) else f"التكلفة: {cost} Coins", size=13, weight=ft.FontWeight.BOLD, color=ft.Colors.GREEN_300), ft.Text(item.get("description", ""), size=12, color="#bae6fd"), btn])))
         page.update()
 
     async def load_rewards():
@@ -213,7 +213,7 @@ def main(page: ft.Page):
             tasks_data = await api.get_twist_tasks(APP_USER_ID, session)
             candidates = (tasks_data.get("new") or []) + (tasks_data.get("active") or [])
             if not candidates:
-                tasks_live_list.controls.append(ft.Text("لا توجد مهام متاحة للتنفيذ حاليًا.", size=12, color="#d8b4fe"))
+                tasks_live_list.controls.append(ft.Text("لا توجد مهام متاحة للتنفيذ حاليًا.", size=12, color="#bae6fd"))
             for task in candidates:
                 task_id = str(task.get("id") or "").strip()
                 if not task_id or task_id in seen_ids:
@@ -409,12 +409,12 @@ def main(page: ft.Page):
         await send_ui({"type": "logged_out"})
         page.update()
 
-    page.bgcolor = "#090016"
-    page.theme = ft.Theme(color_scheme_seed="#8b16ff")
+    page.bgcolor = "#030b1c"
+    page.theme = ft.Theme(color_scheme_seed="#0066ff")
     page.padding = 0
     history_column = ft.Column(spacing=10)
-    account_info_text = ft.Text("رقم الهاتف: --", size=14, color="#e6d7f7")
-    otp_phone_hint = ft.Text("", size=12, color="#d8b4fe", text_align=ft.TextAlign.CENTER)
+    account_info_text = ft.Text("رقم الهاتف: --", size=14, color="#e0f2fe")
+    otp_phone_hint = ft.Text("", size=12, color="#bae6fd", text_align=ft.TextAlign.CENTER)
     home_balance_text = ft.Text("-- Coins", size=28, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)
 
     def show_phone_step(e=None):
@@ -465,34 +465,42 @@ def main(page: ft.Page):
             items = await api.get_twist_history(APP_USER_ID, session)
             history_column.controls.clear()
             if not items:
-                history_column.controls.append(ft.Text("لا توجد عمليات سابقة.", size=12, color="#b9a3d6"))
+                history_column.controls.append(ft.Text("لا توجد عمليات سابقة.", size=12, color="#93c5fd"))
             for item in items:
-                history_column.controls.append(ft.Container(padding=14, border_radius=16, gradient=ft.LinearGradient(colors=["#27084d", "#16052e"]), border=ft.Border.all(1, "#6b21a8"), content=ft.Column(spacing=4, controls=[ft.Text(str(item.get("description") or "عملية Coins"), weight=ft.FontWeight.BOLD, size=14), ft.Text(f"المبلغ: {item.get('amount', 0)} | النوع: {item.get('direction', '')}", size=12, color="#d34aff"), ft.Text(f"التاريخ: {item.get('date', '')}", size=11, color="#b9a3d6")])))
+                history_column.controls.append(ft.Container(padding=14, border_radius=16, gradient=ft.LinearGradient(colors=["#071f4d", "#051638"]), border=ft.Border.all(1, "#0369a1"), content=ft.Column(spacing=4, controls=[ft.Text(str(item.get("description") or "عملية Coins"), weight=ft.FontWeight.BOLD, size=14), ft.Text(f"المبلغ: {item.get('amount', 0)} | النوع: {item.get('direction', '')}", size=12, color="#00d2ff"), ft.Text(f"التاريخ: {item.get('date', '')}", size=11, color="#93c5fd")])))
             status_text.value = "تم تحديث سجل العمليات."
         except Exception as ex:
             status_text.value = f"تعذر تحميل سجل العمليات: {ex}"
         page.update()
 
     def gradient_btn(text, on_click, colors=None, icon=None, outlined=False):
-        c_list = colors or ["#8b16ff", "#d34aff"]
+        c_list = colors or ["#0066ff", "#00d2ff"]
         row_items = ([ft.Icon(icon, size=20, color=ft.Colors.WHITE)] if icon else []) + [ft.Text(text, size=15, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)]
-        return ft.Container(on_click=on_click, ink=True, ink_color="#44ffffff", border_radius=28, padding=ft.Padding.symmetric(horizontal=22, vertical=16), bgcolor="#1c0738" if outlined else None, gradient=None if outlined else ft.LinearGradient(begin=ft.Alignment.CENTER_LEFT, end=ft.Alignment.CENTER_RIGHT, colors=c_list), border=ft.Border.all(1.5, "#9333ea" if outlined else "#44ffffff"), shadow=None if outlined else ft.BoxShadow(blur_radius=20, spread_radius=1, color="#778b16ff", offset=ft.Offset(0, 6)), alignment=ft.Alignment.CENTER, content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, vertical_alignment=ft.CrossAxisAlignment.CENTER, spacing=8, controls=row_items))
-    def logo_badge(size=64, font_size=34):
-        return ft.Container(width=size, height=size, border_radius=20, gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=["#e34cff", "#6500e9"]), shadow=ft.BoxShadow(blur_radius=24, color="#889b20ff"), alignment=ft.Alignment.CENTER, content=ft.Text("✦", size=font_size, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE))
+        return ft.Container(on_click=on_click, ink=True, ink_color="#44ffffff", border_radius=28, padding=ft.Padding.symmetric(horizontal=22, vertical=16), bgcolor="#061b42" if outlined else None, gradient=None if outlined else ft.LinearGradient(begin=ft.Alignment.CENTER_LEFT, end=ft.Alignment.CENTER_RIGHT, colors=c_list), border=ft.Border.all(1.5, "#0ea5e9" if outlined else "#44ffffff"), shadow=None if outlined else ft.BoxShadow(blur_radius=20, spread_radius=1, color="#770099ff", offset=ft.Offset(0, 6)), alignment=ft.Alignment.CENTER, content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, vertical_alignment=ft.CrossAxisAlignment.CENTER, spacing=8, controls=row_items))
+    def logo_badge(size=72, font_size=34):
+        return ft.Container(
+            width=size,
+            height=size,
+            border_radius=size // 2,
+            border=ft.Border.all(2, "#38bdf8"),
+            shadow=ft.BoxShadow(blur_radius=24, color="#8800b4ff"),
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            content=ft.Image(src="icon.png", width=size, height=size, fit=ft.BoxFit.COVER),
+        )
 
     for fld in (phone_input, code_input):
         fld.border_radius = 16
-        fld.bgcolor = "#100224"
-        fld.border_color = "#6b21a8"
-        fld.focused_border_color = "#d34aff"
-        fld.cursor_color = "#d34aff"
-        fld.label_style = ft.TextStyle(color="#b9a3d6", size=13)
+        fld.bgcolor = "#041029"
+        fld.border_color = "#0369a1"
+        fld.focused_border_color = "#00d2ff"
+        fld.cursor_color = "#00d2ff"
+        fld.label_style = ft.TextStyle(color="#93c5fd", size=13)
 
     phone_step_col = ft.Column(visible=True, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[phone_input, gradient_btn("إرسال كود التحقق", on_send_code, icon=ft.Icons.SEND_ROUNDED)])
     otp_step_col = ft.Column(visible=False, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[otp_phone_hint, code_input, gradient_btn("تأكيد الدخول", on_verify_code, icon=ft.Icons.LOGIN_ROUNDED), gradient_btn("تغيير رقم الموبايل", show_phone_step, icon=ft.Icons.ARROW_FORWARD_ROUNDED, outlined=True)])
-    login_view = ft.Container(visible=True, expand=True, padding=20, gradient=ft.RadialGradient(center=ft.Alignment.TOP_LEFT, radius=1.4, colors=["#320b5e", "#090016"]), alignment=ft.Alignment.CENTER, content=ft.Container(padding=24, border_radius=26, gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=["#2b0757", "#140429"]), border=ft.Border.all(1, "#7e22ce"), shadow=ft.BoxShadow(blur_radius=30, color="#66000000"), content=ft.Column(tight=True, spacing=15, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[logo_badge(68, 36)]), ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=6, controls=[ft.Text("Hamada", size=26, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE), ft.Text("Twist", size=26, weight=ft.FontWeight.BOLD, italic=True, color="#d35aff")]), ft.Text("اكسب .. اجمع .. استبدل", size=12, color="#b9a3d6", text_align=ft.TextAlign.CENTER), ft.Divider(height=6, color="#3b1266"), phone_step_col, otp_step_col, status_text])))
+    login_view = ft.Container(visible=True, expand=True, padding=20, gradient=ft.RadialGradient(center=ft.Alignment.TOP_LEFT, radius=1.4, colors=["#0a2861", "#030b1c"]), alignment=ft.Alignment.CENTER, content=ft.Container(padding=24, border_radius=26, gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=["#082254", "#04122e"]), border=ft.Border.all(1, "#0284c7"), shadow=ft.BoxShadow(blur_radius=30, color="#66000000"), content=ft.Column(tight=True, spacing=15, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[logo_badge(68, 36)]), ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=6, controls=[ft.Text("Hamada", size=26, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE), ft.Text("Twist", size=26, weight=ft.FontWeight.BOLD, italic=True, color="#38bdf8")]), ft.Text("اكسب .. اجمع .. استبدل", size=12, color="#93c5fd", text_align=ft.TextAlign.CENTER), ft.Divider(height=6, color="#0c3275"), phone_step_col, otp_step_col, status_text])))
 
-    def menu_card_btn(title_txt, subtitle_txt, icon, on_click, accent="#8b16ff"):
+    def menu_card_btn(title_txt, subtitle_txt, icon, on_click, accent="#0066ff"):
         return ft.Container(
             on_click=on_click,
             ink=True,
@@ -502,10 +510,10 @@ def main(page: ft.Page):
             gradient=ft.LinearGradient(
                 begin=ft.Alignment.CENTER_LEFT,
                 end=ft.Alignment.CENTER_RIGHT,
-                colors=["#27084d", "#15042b"],
+                colors=["#071f4d", "#051433"],
             ),
             border=ft.Border.all(1.5, accent),
-            shadow=ft.BoxShadow(blur_radius=16, color="#448b16ff", offset=ft.Offset(0, 4)),
+            shadow=ft.BoxShadow(blur_radius=16, color="#440099ff", offset=ft.Offset(0, 4)),
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -518,7 +526,7 @@ def main(page: ft.Page):
                                 width=46,
                                 height=46,
                                 border_radius=15,
-                                gradient=ft.LinearGradient(colors=[accent, "#d34aff"]),
+                                gradient=ft.LinearGradient(colors=[accent, "#00d2ff"]),
                                 alignment=ft.Alignment.CENTER,
                                 content=ft.Icon(icon, size=24, color=ft.Colors.WHITE),
                             ),
@@ -526,12 +534,12 @@ def main(page: ft.Page):
                                 spacing=2,
                                 controls=[
                                     ft.Text(title_txt, size=16, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE),
-                                    ft.Text(subtitle_txt, size=11, color="#b9a3d6"),
+                                    ft.Text(subtitle_txt, size=11, color="#93c5fd"),
                                 ],
                             ),
                         ],
                     ),
-                    ft.Icon(ft.Icons.ARROW_BACK_IOS_NEW_ROUNDED, size=18, color="#d34aff"),
+                    ft.Icon(ft.Icons.ARROW_BACK_IOS_NEW_ROUNDED, size=18, color="#00d2ff"),
                 ],
             ),
         )
@@ -554,15 +562,16 @@ def main(page: ft.Page):
                 gradient=ft.LinearGradient(
                     begin=ft.Alignment.TOP_LEFT,
                     end=ft.Alignment.BOTTOM_RIGHT,
-                    colors=["#3b0a75", "#180533"],
+                    colors=["#0a2a66", "#051536"],
                 ),
-                border=ft.Border.all(1.5, "#9333ea"),
-                shadow=ft.BoxShadow(blur_radius=24, color="#558b16ff"),
+                border=ft.Border.all(1.5, "#0ea5e9"),
+                shadow=ft.BoxShadow(blur_radius=24, color="#550099ff"),
                 content=ft.Column(
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                     spacing=8,
                     controls=[
-                        ft.Text("رصيدك الحالي", size=14, color="#d8b4fe"),
+                        logo_badge(64),
+                        ft.Text("رصيدك الحالي", size=14, color="#bae6fd"),
                         home_balance_text,
                     ],
                 ),
@@ -570,7 +579,7 @@ def main(page: ft.Page):
             menu_card_btn("المهام", "عرض وتنفيذ مهام Twist المتاحة", ft.Icons.TASK_ALT_ROUNDED, lambda e: select_tab(1)),
             menu_card_btn("المكافآت", "استبدال النقاط بالباقات والعروض", ft.Icons.CARD_GIFTCARD_ROUNDED, lambda e: select_tab(2)),
             menu_card_btn("حسابي", "بيانات الحساب وسجل العمليات", ft.Icons.PERSON_ROUNDED, lambda e: select_tab(3)),
-            menu_card_btn("تحديث البيانات", "تحديث الرصيد والمهام والباقات", ft.Icons.REFRESH_ROUNDED, refresh_dashboard, accent="#6d28d9"),
+            menu_card_btn("تحديث البيانات", "تحديث الرصيد والمهام والباقات", ft.Icons.REFRESH_ROUNDED, refresh_dashboard, accent="#0284c7"),
             status_text,
         ],
     )
@@ -607,12 +616,12 @@ def main(page: ft.Page):
             ft.Container(
                 padding=18,
                 border_radius=20,
-                gradient=ft.LinearGradient(colors=["#2b0757", "#16052e"]),
-                border=ft.Border.all(1, "#7e22ce"),
+                gradient=ft.LinearGradient(colors=["#082254", "#051638"]),
+                border=ft.Border.all(1, "#0284c7"),
                 content=ft.Column(
                     spacing=8,
                     controls=[
-                        ft.Text("بيانات الحساب", size=16, weight=ft.FontWeight.BOLD, color="#d35aff"),
+                        ft.Text("بيانات الحساب", size=16, weight=ft.FontWeight.BOLD, color="#38bdf8"),
                         account_info_text,
                     ],
                 ),
