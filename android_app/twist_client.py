@@ -64,11 +64,12 @@ class TwistMobileClient:
         self.session: dict = dict(session) if isinstance(session, dict) else {}
 
     def _client(self) -> httpx.AsyncClient:
-        direct_ip = _get_direct_ip()
-        if direct_ip:
-            transport = httpx.AsyncHTTPTransport(local_address=direct_ip)
-            return httpx.AsyncClient(base_url=BASE_URL, timeout=20.0, transport=transport)
-        return self._client()
+        proxy_url = str(self.session.get("proxy") or "").strip()
+        if proxy_url and not proxy_url.startswith(("http://", "https://", "socks5://")):
+            proxy_url = "http://" + proxy_url
+        if proxy_url:
+            return httpx.AsyncClient(base_url=BASE_URL, timeout=25.0, proxy=proxy_url)
+        return httpx.AsyncClient(base_url=BASE_URL, timeout=20.0)
 
     def _auth_headers(self) -> dict:
         headers = dict(DEFAULT_HEADERS)

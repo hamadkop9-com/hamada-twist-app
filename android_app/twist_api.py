@@ -96,6 +96,20 @@ async def initialize_proxy_pool():
     )
 
 
+
+def set_custom_proxy(proxy_str: str):
+    val = str(proxy_str or "").strip()
+    if val and "://" not in val:
+        val = "http://" + val
+    os.environ["TWIST_EGYPT_PROXY"] = val
+    for client in list(_clients.values()):
+        try:
+            if not client.is_closed:
+                asyncio.create_task(client.aclose())
+        except Exception:
+            pass
+    _clients.clear()
+
 def get_client(user_id: int):
     client = _clients.get(user_id)
     if client is None or client.is_closed:

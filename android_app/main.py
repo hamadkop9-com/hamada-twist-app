@@ -91,6 +91,11 @@ def main(page: ft.Page):
         keyboard_type=ft.KeyboardType.PHONE,
         text_align=ft.TextAlign.LEFT,
     )
+    proxy_input = ft.TextField(
+        label="بروكسي مصري اختياري (مثال: 41.196.16.231:1981)",
+        keyboard_type=ft.KeyboardType.URL,
+        text_align=ft.TextAlign.LEFT,
+    )
     code_input = ft.TextField(
         label="كود التحقق (OTP)",
         keyboard_type=ft.KeyboardType.NUMBER,
@@ -496,6 +501,8 @@ def main(page: ft.Page):
         status_text.value = "جاري إرسال كود التحقق..."
         await send_ui({"type": "status", "message": status_text.value})
 
+        if hasattr(api, "set_custom_proxy"):
+            api.set_custom_proxy(proxy_input.value or "")
         try:
             result = await api.send_code(APP_USER_ID, phone)
             if response_status(result) != "0":
@@ -640,7 +647,7 @@ def main(page: ft.Page):
             content=ft.Image(src="icon.png", width=size, height=size, fit=ft.BoxFit.COVER),
         )
 
-    for fld in (phone_input, code_input):
+    for fld in (phone_input, proxy_input, code_input):
         fld.border_radius = 16
         fld.bgcolor = "#041029"
         fld.border_color = "#0369a1"
@@ -648,7 +655,7 @@ def main(page: ft.Page):
         fld.cursor_color = "#00d2ff"
         fld.label_style = ft.TextStyle(color="#93c5fd", size=13)
 
-    phone_step_col = ft.Column(visible=True, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[phone_input, gradient_btn("إرسال كود التحقق", on_send_code, icon=ft.Icons.SEND_ROUNDED)])
+    phone_step_col = ft.Column(visible=True, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[phone_input, proxy_input, gradient_btn("إرسال كود التحقق", on_send_code, icon=ft.Icons.SEND_ROUNDED)])
     otp_step_col = ft.Column(visible=False, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[otp_phone_hint, code_input, gradient_btn("تأكيد الدخول", on_verify_code, icon=ft.Icons.LOGIN_ROUNDED), gradient_btn("تغيير رقم الموبايل", show_phone_step, icon=ft.Icons.ARROW_FORWARD_ROUNDED, outlined=True)])
     login_view = ft.Container(visible=True, expand=True, padding=20, gradient=ft.RadialGradient(center=ft.Alignment.TOP_LEFT, radius=1.4, colors=["#0a2861", "#030b1c"]), alignment=ft.Alignment.CENTER, content=ft.Container(padding=24, border_radius=26, gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=["#082254", "#04122e"]), border=ft.Border.all(1, "#0284c7"), shadow=ft.BoxShadow(blur_radius=30, color="#66000000"), content=ft.Column(tight=True, spacing=15, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[logo_badge(68, 36)]), ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=6, controls=[ft.Text("Hamada", size=26, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE), ft.Text("Twist", size=26, weight=ft.FontWeight.BOLD, italic=True, color="#38bdf8")]), ft.Text("اكسب .. اجمع .. استبدل", size=12, color="#93c5fd", text_align=ft.TextAlign.CENTER), ft.Divider(height=6, color="#0c3275"), phone_step_col, otp_step_col, status_text])))
 

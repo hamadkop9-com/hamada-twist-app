@@ -45,7 +45,7 @@ jobs:
       - name: Build Android APK
         working-directory: android_app
         run: |
-          flet build apk --project "HamadaTwist" --org com.hamada.twist --verbose
+          flet build apk --project "HamadaTwist" --org com.hamada.twist --arch arm64-v8a --verbose
 
       - name: Disable Impeller in generated AndroidManifest and rebuild APK
         working-directory: android_app
@@ -71,7 +71,13 @@ jobs:
           env["SERIOUS_PYTHON_SITE_PACKAGES"] = str(sp_candidates[0].resolve())
           print("Using SERIOUS_PYTHON_SITE_PACKAGES:", env["SERIOUS_PYTHON_SITE_PACKAGES"])
 
-          subprocess.run(["flutter", "build", "apk", "--release"], cwd="build/flutter", env=env, check=True)
+          # تنظيف الملفات الزائدة لتقليل الحجم
+          for p in Path(sp_candidates[0]).rglob("*"):
+              if p.is_dir() and p.name in ("__pycache__", "tests", "test", "docs"):
+                  shutil.rmtree(p, ignore_errors=True)
+              elif p.is_file() and p.suffix in (".pyc", ".pyo", ".c", ".h", ".md"):
+                  p.unlink(missing_ok=True)
+          subprocess.run(["flutter", "build", "apk", "--release", "--target-platform", "android-arm64"], cwd="build/flutter", env=env, check=True)
           built_apk = Path("build/flutter/build/app/outputs/flutter-apk/app-release.apk")
           assert built_apk.is_file(), f"Rebuilt APK not found at {built_apk}"
           for target in Path("build/apk").glob("*.apk"):
