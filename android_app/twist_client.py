@@ -1,5 +1,31 @@
 import re
+import os
+import fcntl
+import socket
+import struct
 import httpx
+
+def _get_direct_ip() -> str | None:
+    """البحث عن عنوان IP الداخلي للشريحة أو الواي فاي لتجاوز نفق VPN"""
+    try:
+        for iface in os.listdir("/sys/class/net"):
+            if iface.startswith(("rmnet", "ccmni", "pdp", "wlan")):
+                try:
+                    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                    ip = socket.inet_ntoa(fcntl.ioctl(
+                        s.fileno(),
+                        0x8915,  # SIOCGIFADDR
+                        struct.pack("256s", iface[:15].encode("utf-8"))
+                    )[20:24])
+                    s.close()
+                    if ip and not ip.startswith("127."):
+                        return ip
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    return None
+
 
 BASE_URL = "https://twistmena.com/api/"
 
@@ -37,6 +63,13 @@ class TwistMobileClient:
     def __init__(self, session: dict | None = None):
         self.session: dict = dict(session) if isinstance(session, dict) else {}
 
+    def _client(self) -> httpx.AsyncClient:
+        direct_ip = _get_direct_ip()
+        if direct_ip:
+            transport = httpx.AsyncHTTPTransport(local_address=direct_ip)
+            return httpx.AsyncClient(base_url=BASE_URL, timeout=20.0, transport=transport)
+        return self._client()
+
     def _auth_headers(self) -> dict:
         headers = dict(DEFAULT_HEADERS)
         header_map = {
@@ -57,7 +90,7 @@ class TwistMobileClient:
 
     async def send_code(self, phone: str) -> dict:
         payload = {"dial": "2" + format_phone(phone)}
-        async with httpx.AsyncClient(base_url=BASE_URL, timeout=20.0) as client:
+        async with self._client() as client:
             resp = await client.post("Dlogin/sendCode", json=payload, headers=DEFAULT_HEADERS)
             resp.raise_for_status()
             data = resp.json()
@@ -75,7 +108,7 @@ class TwistMobileClient:
             "socialServiceName": "",
             "socialServiceToken": "",
         }
-        async with httpx.AsyncClient(base_url=BASE_URL, timeout=20.0) as client:
+        async with self._client() as client:
             resp = await client.post("Dlogin/verify", json=payload, headers=DEFAULT_HEADERS)
             resp.raise_for_status()
             data = resp.json()
@@ -85,7 +118,7 @@ class TwistMobileClient:
             return data
 
     async def get_balance(self) -> int:
-        async with httpx.AsyncClient(base_url=BASE_URL, timeout=20.0) as client:
+        async with self._client() as client:
             resp = await client.get("loyalty/balance", headers=self._auth_headers())
             resp.raise_for_status()
             data = resp.json()
@@ -94,7 +127,7 @@ class TwistMobileClient:
             return int(data["balance"])
 
     async def get_tasks(self) -> dict:
-        async with httpx.AsyncClient(base_url=BASE_URL, timeout=20.0) as client:
+        async with self._client() as client:
             resp = await client.get("user/v3/loyalty/achievements", headers=self._auth_headers())
             resp.raise_for_status()
             data = resp.json()
