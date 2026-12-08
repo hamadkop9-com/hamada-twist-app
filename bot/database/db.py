@@ -1,17 +1,30 @@
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from cryptography.fernet import Fernet
 
 DB_PATH = Path(__file__).resolve().parent / "hamada_twist.db"
 
 
+@contextmanager
 def connect():
-    conn = sqlite3.connect(DB_PATH)
+    """Open a short-lived SQLite connection and always close it.
+
+    sqlite3.Connection's built-in context manager commits/rolls back but does
+    not close the connection. Wrapping it here prevents one leaked connection
+    per database operation.
+    """
+    conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    conn.execute("PRAGMA busy_timeout = 15000")
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def _get_fernet():
@@ -354,6 +367,33 @@ def get_recent_users(limit=15):
                    (SELECT phone FROM twist_accounts a WHERE a.telegram_id=u.user_id AND a.status='active' LIMIT 1) AS active_phone
             FROM users u
             ORDER BY u.rowid DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+
+
+def get_admin_accounts(status=None, limit=20):
+    """Read account records for the admin panel without modifying data."""
+    limit = max(1, min(int(limit), 50))
+    with connect() as db:
+        if status:
+            return db.execute("""
+                SELECT a.id, a.telegram_id, u.first_name, u.username,
+                       a.account_name, a.external_user_id, a.phone,
+                       a.status, a.created_at
+                FROM twist_accounts a
+                LEFT JOIN users u ON u.user_id = a.telegram_id
+                WHERE a.status = ?
+                ORDER BY a.id DESC
+                LIMIT ?
+            """, (status, limit)).fetchall()
+
+        return db.execute("""
+            SELECT a.id, a.telegram_id, u.first_name, u.username,
+                   a.account_name, a.external_user_id, a.phone,
+                   a.status, a.created_at
+            FROM twist_accounts a
+            LEFT JOIN users u ON u.user_id = a.telegram_id
+            ORDER BY a.id DESC
             LIMIT ?
         """, (limit,)).fetchall()
 

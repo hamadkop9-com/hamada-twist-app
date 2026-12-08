@@ -31,6 +31,7 @@ from bot.database.db import (
     get_admin_stats,
     get_all_user_ids,
     get_recent_users,
+    get_admin_accounts,
     cleanup_inactive_accounts,
 )
 from bot.services.twist_api import get_balance, get_twist_tasks, get_twist_rewards, build_task_plan, redeem_twist_reward, close_client, close_clients, get_twist_history, execute_twist_task
@@ -730,6 +731,11 @@ async def show_profile(update, context):
 
 async def menu_handler(update, context):
     query = update.callback_query
+    if query.data.startswith("admin_") and (
+        not query.from_user or query.from_user.id != ADMIN_ID
+    ):
+        await query.answer("غير مصرح لك باستخدام لوحة الإدارة.", show_alert=True)
+        return
     toast_map = {
         "tasks_execute": "📋 جاري مراجعة المهام...",
         "rewards": "🎁 جاري تحميل باقات الوحدات...",
@@ -741,7 +747,7 @@ async def menu_handler(update, context):
     if query.from_user:
         schedule_auto_logout(context, query.from_user.id)
 
-    if query.message:
+    if query.message and not query.data.startswith("admin_"):
         emoji_map = {
             "home": ("🔥", "5104841245755180586"),
             "tasks_execute": ("⚡", "5104841245755180586"),
@@ -768,34 +774,60 @@ async def menu_handler(update, context):
         await show_dashboard(update, context)
         return
 
-    if query.data.startswith("admin_") and query.from_user.id == ADMIN_ID:
-        if query.data == "admin_home":
+    if query.data.startswith("admin_"):
+        if query.data in ("admin_home", "admin_refresh"):
             await show_admin_panel(query, is_edit=True)
             return
-        if query.data == "admin_cleanup":
-            deleted = cleanup_inactive_accounts()
-            md = f"🧹 **تم تنظيف قاعدة البيانات**\n\nتم حذف **{deleted}** سجل غير نشط بنجاح."
-            await send_rich_message(query, md, reply_markup=admin_keyboard(), is_edit=True)
+
+        if query.data == "admin_back":
+            await show_dashboard(update, context)
             return
+
         if query.data == "admin_users":
             rows = get_recent_users(20)
             lines = [
-                "👥 **قائمة المستخدمين (آخر 20)**",
-                "",
-                "| الاسم | المعرّف | الحالة |",
-                "| --- | --- | --- |",
+                "<b>👥 قائمة المستخدمين — آخر 20</b>",
+                "━━━━━━━━━━━━━━━━━━━━━━",
             ]
-            for r in rows:
-                raw_name = str(r["first_name"] or "مستخدم").replace("\n", " ").replace("|", "").strip()
-                uname = raw_name[:11] if raw_name else "مستخدم"
-                uid = str(r["user_id"])
-                phone_str = str(r["active_phone"] or "").strip()
-                if phone_str.startswith("20") and len(phone_str) == 12:
-                    phone_str = "0" + phone_str[2:]
-                st = f"🟢{phone_str}" if phone_str else "🔴غير مربوط"
-                lines.append(f"| {uname} | [{uid}](tg://user?id={uid}) | {st} |")
-            await send_rich_message(query, "\n".join(lines), reply_markup=admin_keyboard(), is_edit=True)
+            for row in rows:
+                name = escape(str(row["first_name"] or "مستخدم")[:40])
+                uid = int(row["user_id"])
+                phone = _mask_admin_phone(row["active_phone"])
+                state = "🟢 مربوط" if row["active_phone"] else "🔴 غير مربوط"
+                lines.append(
+                    f"👤 <b>{name}</b>\n"
+                    f"🆔 <code>{uid}</code>\n"
+                    f"📱 {escape(phone)} — {state}\n"
+                    "──────────────"
+                )
+            if not rows:
+                lines.append("لا يوجد مستخدمون مسجلون.")
+            await send_rich_message(
+                query, "\n".join(lines),
+                reply_markup=admin_keyboard(), is_edit=True,
+            )
             return
+
+        if query.data == "admin_active":
+            rows = get_admin_accounts(status="active", limit=20)
+            await send_rich_message(
+                query,
+                _admin_accounts_message(rows, "🟢 الحسابات النشطة"),
+                reply_markup=admin_keyboard(), is_edit=True,
+            )
+            return
+
+        if query.data == "admin_linked":
+            rows = get_admin_accounts(limit=20)
+            await send_rich_message(
+                query,
+                _admin_accounts_message(rows, "📱 الحسابات المرتبطة — آخر 20"),
+                reply_markup=admin_keyboard(), is_edit=True,
+            )
+            return
+
+        await query.answer("الزر غير معروف.", show_alert=True)
+        return
 
     if query.data == "clear_chat":
         if query.message:
@@ -937,6 +969,7 @@ async def menu_handler(update, context):
                     succeeded = 0
                     attempted = 0
                     stopped_429 = False
+                    retry_after = None
 
                     if not music_tasks:
                         report_lines.append("ℹ️ لا توجد مهام Twist Music متاحة للتنفيذ حالياً.")
@@ -960,21 +993,29 @@ async def menu_handler(update, context):
                                 report_lines.append(f"❌ <b>{t_title}</b> — {err_msg}")
                                 if status_code == 429 or "429" in err_msg:
                                     stopped_429 = True
+                                    retry_after = res.get("retry_after")
                                     report_lines.append("⏸️ تم إيقاف الجولة مؤقتاً بسبب حد الطلبات (429).")
                                     break
                             await asyncio.sleep(3.0)
 
-                    await asyncio.sleep(1.0)
-                    tasks_after = await get_twist_tasks(user.id, session)
-                    completed_after = {
-                        str(x.get("id") or "").strip()
-                        for x in (tasks_after.get("completed") or [])
-                        if isinstance(x, dict)
-                    } if isinstance(tasks_after, dict) else set()
-                    if completed_after:
-                        report_lines.append(f"✔️ إجمالي المهام المكتملة الآن: <b>{len(completed_after)}</b>")
-                    balance_after = await get_balance(user.id, session)
-                    diff = balance_after - balance_before
+                    if not stopped_429:
+                        await asyncio.sleep(1.0)
+                        tasks_after = await get_twist_tasks(user.id, session)
+                        completed_after = {
+                            str(x.get("id") or "").strip()
+                            for x in (tasks_after.get("completed") or [])
+                            if isinstance(x, dict)
+                        } if isinstance(tasks_after, dict) else set()
+                        if completed_after:
+                            report_lines.append(f"✔️ إجمالي المهام المكتملة الآن: <b>{len(completed_after)}</b>")
+                        balance_after = await get_balance(user.id, session)
+                        diff = balance_after - balance_before
+                    else:
+                        balance_after = balance_before
+                        diff = 0
+                        report_lines.append("ℹ️ لم يتم تحديث الرصيد بعد 429 لتجنب طلبات إضافية.")
+                        if retry_after:
+                            report_lines.append(f"⏳ Retry-After: {escape(str(retry_after))}")
 
                     out_lines = [
                         "🎵 <b>تقرير التنفيذ التلقائي لمهام Twist Music</b>",
@@ -1079,6 +1120,7 @@ async def menu_handler(update, context):
                 total_requests = 0
                 accepted_requests = 0
                 stopped_by_limit = False
+                retry_after = None
 
                 if not selected:
                     report.append(
@@ -1112,6 +1154,7 @@ async def menu_handler(update, context):
 
                             if status_code == 429:
                                 stopped_by_limit = True
+                                retry_after = result.get("retry_after")
                             break
 
                         if attempt < repeat_count - 1:
@@ -1127,15 +1170,22 @@ async def menu_handler(update, context):
                     if stopped_by_limit:
                         break
 
-                await asyncio.sleep(1.0)
-                balance_after = await get_balance(user.id, session)
+                if not stopped_by_limit:
+                    await asyncio.sleep(1.0)
+                    balance_after = await get_balance(user.id, session)
 
-                # Refresh task state; acceptance is not proof of completion.
-                refreshed = await get_twist_tasks(user.id, session)
-                if not isinstance(refreshed, dict):
-                    refreshed = {}
+                    # Refresh task state; acceptance is not proof of completion.
+                    refreshed = await get_twist_tasks(user.id, session)
+                    if not isinstance(refreshed, dict):
+                        refreshed = {}
 
-                diff = balance_after - balance_before
+                    diff = balance_after - balance_before
+                else:
+                    balance_after = balance_before
+                    diff = 0
+                    report.append("ℹ️ لم يتم تحديث الرصيد أو المهام بعد 429 لتجنب طلبات إضافية.")
+                    if retry_after:
+                        report.append(f"⏳ Retry-After: {escape(str(retry_after))}")
 
                 lines = [
                     "⚡ <b>تقرير طلبات تنفيذ المهام</b>",
@@ -1286,10 +1336,6 @@ async def menu_handler(update, context):
 
 
 async def setup_bot_commands(application: Application):
-    import asyncio
-    from bot.services.twist_api import initialize_proxy_pool
-    asyncio.create_task(initialize_proxy_pool())
-
     commands = [
         BotCommand("start", "🚀 البداية ولوحة التحكم"),
         BotCommand("menu", "📋 القائمة الرئيسية"),
@@ -1298,6 +1344,7 @@ async def setup_bot_commands(application: Application):
     ]
     await application.bot.set_my_commands(commands)
     await application.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+
 
 def build_help_markdown():
     return (
@@ -1388,20 +1435,63 @@ BROADCAST_MSG = 10
 
 
 def admin_keyboard():
-    return None
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔄 تحديث الإحصائيات", callback_data="admin_refresh")],
+        [InlineKeyboardButton("👥 عرض المستخدمين", callback_data="admin_users")],
+        [
+            InlineKeyboardButton("🟢 الحسابات النشطة", callback_data="admin_active"),
+            InlineKeyboardButton("📱 الحسابات المرتبطة", callback_data="admin_linked"),
+        ],
+        [InlineKeyboardButton("🔙 رجوع للقائمة الرئيسية", callback_data="admin_back")],
+    ])
+
+
+def _mask_admin_phone(phone):
+    phone = str(phone or "").strip()
+    if not phone:
+        return "غير متوفر"
+    if len(phone) <= 4:
+        return "*" * len(phone)
+    return "*" * (len(phone) - 4) + phone[-4:]
+
+
+def _admin_accounts_message(rows, title):
+    lines = [f"<b>{escape(title)}</b>", f"العدد المعروض: <b>{len(rows)}</b>", "━━━━━━━━━━━━━━━━━━"]
+    if not rows:
+        lines.append("لا توجد حسابات لعرضها.")
+    for row in rows:
+        name = escape(str(row["first_name"] or "مستخدم")[:40])
+        account = escape(str(row["account_name"] or "حساب Twist")[:40])
+        phone = escape(_mask_admin_phone(row["phone"]))
+        uid = int(row["telegram_id"])
+        status = "🟢 نشط" if row["status"] == "active" else "⚪ غير نشط"
+        lines.append(
+            f"👤 <b>{name}</b>\n"
+            f"📱 {account} — <code>{phone}</code>\n"
+            f"🆔 <code>{uid}</code> | {status}\n"
+            "──────────────"
+        )
+    return "\n".join(lines)
+
+
 
 
 async def show_admin_panel(target, is_edit: bool = False):
     stats = get_admin_stats()
-    md = (
-        "👑 **لوحة تحكم الأدمن • Hamada Twist**\n\n"
-        "| البند | القيمة |\n"
-        "| --- | --- |\n"
-        f"| 👥 إجمالي المستخدمين | {stats['total_users']} |\n"
-        f"| 🟢 الحسابات النشطة | {stats['active_accs']} |\n"
-        f"| 📱 إجمالي الربط | {stats['total_accs']} |"
+    message = (
+        "👑 <b>لوحة تحكم الأدمن • Hamada Twist</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"👥 إجمالي المستخدمين: <b>{stats['total_users']}</b>\n"
+        f"🟢 الحسابات النشطة: <b>{stats['active_accs']}</b>\n"
+        f"📱 إجمالي الحسابات المرتبطة: <b>{stats['total_accs']}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        "اختر العملية المطلوبة من الأزرار:"
     )
-    await send_rich_message(target, md, reply_markup=admin_keyboard(), is_edit=is_edit)
+    await send_rich_message(
+        target, message,
+        reply_markup=admin_keyboard(),
+        is_edit=is_edit,
+    )
 
 
 async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1483,20 +1573,56 @@ async def receive_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     sent = 0
     failed = 0
+    blocked = 0
+    broadcast_text = (
+        f"📢 <b>إشعار من الإدارة</b>\n━━━━━━━━━━━━━━━━━━\n\n"
+        f"{escape(msg_text)}"
+    )
+
     for uid in user_ids:
-        try:
-            await context.bot.send_message(
-                chat_id=uid,
-                text=f"📢 <b>إشعار من الإدارة</b>\n━━━━━━━━━━━━━━━━━━\n\n{escape(msg_text)}",
-                parse_mode=ParseMode.HTML,
-            )
-            sent += 1
-        except Exception:
-            failed += 1
+        delivered = False
+        for attempt in range(2):
+            try:
+                await context.bot.send_message(
+                    chat_id=uid,
+                    text=broadcast_text,
+                    parse_mode=ParseMode.HTML,
+                )
+                sent += 1
+                delivered = True
+                break
+            except Exception as exc:
+                retry_after = getattr(exc, "retry_after", None)
+                error_code = getattr(exc, "error_code", None)
+                if retry_after is not None and attempt == 0:
+                    try:
+                        if isinstance(retry_after, timedelta):
+                            retry_seconds = retry_after.total_seconds()
+                        else:
+                            retry_seconds = float(retry_after)
+                        if retry_seconds >= 0:
+                            await asyncio.sleep(retry_seconds + 0.5)
+                        continue
+                    except (TypeError, ValueError):
+                        pass
+
+                if error_code == 403:
+                    blocked += 1
+                else:
+                    failed += 1
+                logger.warning(
+                    "Broadcast delivery failed for a recipient (code=%s)",
+                    error_code,
+                )
+                break
+
+        if delivered:
+            await asyncio.sleep(0.05)
 
     await status_msg.edit_text(
-        f"✅ <b>تمت الإذاعة بنجاح!</b>\n\n"
+        f"✅ <b>انتهت الإذاعة!</b>\n\n"
         f"📤 وصلت إلى: <b>{sent}</b>\n"
+        f"🚫 حظروا البوت: <b>{blocked}</b>\n"
         f"❌ تعذر الإرسال: <b>{failed}</b>",
         parse_mode=ParseMode.HTML,
         reply_markup=admin_keyboard(),
@@ -1581,10 +1707,10 @@ async def auto_execute_twist_tasks(update: Update, context: ContextTypes.DEFAULT
         return
 
     review_guard = context.application.bot_data.setdefault(
-        "twist_review_guard", asyncio.Lock()
+        "task_execution_guard", asyncio.Lock()
     )
     running_users = context.application.bot_data.setdefault(
-        "twist_running_users", set()
+        "task_execution_running", set()
     )
 
     async with review_guard:
@@ -1632,6 +1758,7 @@ async def auto_execute_twist_tasks(update: Update, context: ContextTypes.DEFAULT
             accepted_requests = 0
             failed_count = 0
             stopped_by_limit = False
+            retry_after = None
             seen_ids = set()
 
             for task in candidates:
@@ -1671,6 +1798,7 @@ async def auto_execute_twist_tasks(update: Update, context: ContextTypes.DEFAULT
                         )
                         if result.get("status_code") == 429:
                             stopped_by_limit = True
+                            retry_after = result.get("retry_after")
                         break
 
                 icon = "✅" if accepted == repeat_count else ("⚠️" if accepted > 0 else "❌")
@@ -1681,9 +1809,13 @@ async def auto_execute_twist_tasks(update: Update, context: ContextTypes.DEFAULT
                 if stopped_by_limit:
                     break
 
-            await asyncio.sleep(1.0)
-            balance_after = await get_balance(user.id, session)
-            diff = balance_after - balance_before
+            if not stopped_by_limit:
+                await asyncio.sleep(1.0)
+                balance_after = await get_balance(user.id, session)
+                diff = balance_after - balance_before
+            else:
+                balance_after = balance_before
+                diff = 0
 
             lines = [
                 "⚡ <b>تقرير تنفيذ جميع المهام</b>",
@@ -1701,7 +1833,10 @@ async def auto_execute_twist_tasks(update: Update, context: ContextTypes.DEFAULT
                 lines.extend([
                     "",
                     "⏸️ تم إيقاف الجولة بسبب حد الطلبات (429).",
+                    "ℹ️ لم يتم تحديث الرصيد بعد 429 لتجنب طلبات إضافية.",
                 ])
+                if retry_after:
+                    lines.append(f"⏳ Retry-After: {escape(str(retry_after))}")
 
             result_text = "\n".join(lines)
 

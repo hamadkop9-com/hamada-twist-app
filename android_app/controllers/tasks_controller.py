@@ -54,6 +54,7 @@ class TasksController:
         total_requests = 0
         accepted_requests = 0
         stopped_by_limit = False
+        retry_after_hint = None
 
         try:
             balance_before = await self.api.get_balance(self.app_user_id, session)
@@ -81,16 +82,6 @@ class TasksController:
                         task_id,
                         deep_link=task.get("deepLink"),
                     )
-                    if not res.get("ok") and res.get("status_code") != 429:
-                        await asyncio.sleep(random.uniform(1.2, 2.2))
-                        total_requests += 1
-                        res = await self.api.execute_twist_task(
-                            self.app_user_id,
-                            session,
-                            task_id,
-                            deep_link=task.get("deepLink"),
-                        )
-
                     if res.get("ok"):
                         accepted += 1
                         accepted_requests += 1
@@ -99,6 +90,7 @@ class TasksController:
                         last_message = str(res.get("message") or "تعذر إرسال الطلب")
                         if res.get("status_code") == 429:
                             stopped_by_limit = True
+                            retry_after_hint = res.get('retry_after')
                         break
 
                     if step_idx < repeat_count - 1:
@@ -122,20 +114,27 @@ class TasksController:
 
                 await asyncio.sleep(random.uniform(1.2, 2.8))
 
-            await asyncio.sleep(1.0)
-            balance_after = await self.api.get_balance(self.app_user_id, session)
-            diff = (balance_after or 0) - (balance_before or 0)
-            self.spinner.visible = False
-            self.live_title.value = (
-                f"✅ اكتمل التنفيذ ({accepted_requests}/{total_requests}) | الربح: {diff:+,} Coins"
-            )
-            if self.history:
-                self.history.append(
-                    f"⚡ تنفيذ المهام ({accepted_requests}/{total_requests}) | الربح: {diff:+,} Coins",
-                    ok=(accepted_requests > 0),
+            if stopped_by_limit:
+                self.spinner.visible = False
+                wait_text = f" | Retry-After: {retry_after_hint}" if retry_after_hint else ""
+                self.live_title.value = f"⏸️ توقف التنفيذ بسبب حد الطلبات (429){wait_text}"
+                if self.history:
+                    self.history.append("⏸️ تم إيقاف التنفيذ بسبب حد الطلبات (429).", ok=False)
+            else:
+                await asyncio.sleep(1.0)
+                balance_after = await self.api.get_balance(self.app_user_id, session)
+                diff = (balance_after or 0) - (balance_before or 0)
+                self.spinner.visible = False
+                self.live_title.value = (
+                    f"✅ اكتمل التنفيذ ({accepted_requests}/{total_requests}) | الربح: {diff:+,} Coins"
                 )
-            if self.on_completed_refresh:
-                await self.on_completed_refresh()
+                if self.history:
+                    self.history.append(
+                        f"⚡ تنفيذ المهام ({accepted_requests}/{total_requests}) | الربح: {diff:+,} Coins",
+                        ok=(accepted_requests > 0),
+                    )
+                if self.on_completed_refresh:
+                    await self.on_completed_refresh()
         except Exception as ex:
             self.spinner.visible = False
             self.live_title.value = f"⚠️ خطأ أثناء تنفيذ المهام: {ex}"

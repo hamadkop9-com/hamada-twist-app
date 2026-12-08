@@ -1,6 +1,7 @@
 import json
 import asyncio
 import random
+import time
 import os
 from pathlib import Path
 import flet as ft
@@ -52,7 +53,19 @@ def main(page: ft.Page):
     page.padding = 0
 
     session = {}
+    IDLE_TIMEOUT_SECONDS = 600
+    last_activity_at = None
+    logout_in_progress = False
 
+    _original_page_before_event = page.before_event
+
+    def _track_activity_before_event(e):
+        nonlocal last_activity_at
+        if session and not logout_in_progress:
+            last_activity_at = time.monotonic()
+        return _original_page_before_event(e)
+
+    page.before_event = _track_activity_before_event
     status_text = ft.Text("", size=13, color=ft.Colors.AMBER_300)
     tasks_spinner = ft.ProgressRing(width=20, height=20, stroke_width=2.5, color="#00d2ff", visible=False)
     tasks_live_title = ft.Text("", size=14, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)
@@ -272,6 +285,7 @@ def main(page: ft.Page):
         page.update()
         total_requests = accepted_requests = 0
         stopped_by_limit = False
+        retry_after_hint = None
         seen_ids = set()
         try:
             balance_before = await api.get_balance(APP_USER_ID, session)
@@ -295,16 +309,13 @@ def main(page: ft.Page):
                         await asyncio.sleep(1.5)
                     total_requests += 1
                     res = await api.execute_twist_task(APP_USER_ID, session, task_id, deep_link=task.get("deepLink"))
-                    if not res.get("ok") and res.get("status_code") != 429:
-                        await asyncio.sleep(random.uniform(1.2, 2.2))
-                        total_requests += 1
-                        res = await api.execute_twist_task(APP_USER_ID, session, task_id, deep_link=task.get("deepLink"))
                     if res.get("ok"):
                         accepted += 1; accepted_requests += 1; last_message = "تم التنفيذ بنجاح"
                     else:
                         last_message = str(res.get("message") or "تعذر إرسال الطلب")
                         if res.get("status_code") == 429:
                             stopped_by_limit = True
+                            retry_after_hint = res.get('retry_after')
                         break
                     if _step < repeat_count - 1:
                         await asyncio.sleep(random.uniform(1.5, 3.5))
@@ -316,12 +327,18 @@ def main(page: ft.Page):
                 if stopped_by_limit:
                     break
                 await asyncio.sleep(random.uniform(1.2, 2.8))
-            await asyncio.sleep(1.0)
-            diff = (await api.get_balance(APP_USER_ID, session)) - balance_before
-            tasks_spinner.visible = False
-            tasks_live_title.value = f"✅ اكتمل التنفيذ ({accepted_requests}/{total_requests}) | الربح: {diff:+,} Coins"
-            _append_history(f"⚡ تنفيذ المهام ({accepted_requests}/{total_requests}) | الربح: {diff:+,} Coins", ok=(accepted_requests > 0))
-            await refresh_dashboard()
+            if stopped_by_limit:
+                tasks_spinner.visible = False
+                wait_text = f" | Retry-After: {retry_after_hint}" if retry_after_hint else ""
+                tasks_live_title.value = f"⏸️ توقف التنفيذ بسبب حد الطلبات (429){wait_text}"
+                _append_history("⏸️ تم إيقاف التنفيذ بسبب حد الطلبات (429).", ok=False)
+            else:
+                await asyncio.sleep(1.0)
+                diff = (await api.get_balance(APP_USER_ID, session)) - balance_before
+                tasks_spinner.visible = False
+                tasks_live_title.value = f"✅ اكتمل التنفيذ ({accepted_requests}/{total_requests}) | الربح: {diff:+,} Coins"
+                _append_history(f"⚡ تنفيذ المهام ({accepted_requests}/{total_requests}) | الربح: {diff:+,} Coins", ok=(accepted_requests > 0))
+                await refresh_dashboard()
         except Exception as ex:
             tasks_spinner.visible = False
             tasks_live_title.value = f"⚠️ خطأ أثناء تنفيذ المهام: {ex}"
@@ -418,12 +435,10 @@ def main(page: ft.Page):
         cost_label = f"{cost:,} Coins" if isinstance(cost, int) else f"{cost} Coins"
 
         def close_dlg(ev=None):
-            dlg.open = False
-            page.update()
+            page.pop_dialog()
 
         def confirm_dlg(ev=None):
-            dlg.open = False
-            page.update()
+            page.pop_dialog()
             page.run_task(_run_redeem_confirmed, item)
 
         dlg = ft.AlertDialog(
@@ -432,13 +447,16 @@ def main(page: ft.Page):
             content=ft.Text(f"هل تريد استبدال باقة ({pkg_name}) بتكلفة {cost_label}؟"),
             actions=[
                 ft.TextButton("إلغاء", on_click=close_dlg),
-                ft.ElevatedButton("تأكيد الاستبدال", on_click=confirm_dlg),
+                ft.FilledButton(
+                    "تأكيد الاستبدال",
+                    on_click=confirm_dlg,
+                    bgcolor="#16A34A",
+                    color="#FFFFFF",
+                ),
             ],
             actions_alignment=ft.MainAxisAlignment.END,
         )
-        page.dialog = dlg
-        dlg.open = True
-        page.update()
+        page.show_dialog(dlg)
 
     async def refresh_dashboard(e=None):
         status_text.value = "جاري تحديث الرصيد والمهام..."
@@ -516,7 +534,7 @@ def main(page: ft.Page):
             await send_ui({"type": "status", "message": status_text.value})
 
     async def on_verify_code(e=None, phone=None, code=None):
-        nonlocal session
+        nonlocal session, last_activity_at
         phone = str(phone if phone is not None else (phone_input.value or "")).strip()
         code = str(code if code is not None else (code_input.value or "")).strip()
 
@@ -547,6 +565,7 @@ def main(page: ft.Page):
             new_session["phone"] = phone
             session = new_session
             await save_session()
+            last_activity_at = time.monotonic()
 
         except Exception as ex:
             status_text.value = f"فشل التحقق أو حفظ الجلسة: {ex}"
@@ -557,17 +576,77 @@ def main(page: ft.Page):
         await send_ui({"type": "authenticated"})
         await refresh_dashboard()
 
-    async def on_logout(e=None):
-        nonlocal session
-        session = {}
-        await secure_storage.remove(SESSION_KEY)
-        await api.close_client(APP_USER_ID)
+    async def _logout_session(reason):
+        nonlocal session, last_activity_at, logout_in_progress
+        if logout_in_progress:
+            return
 
+        logout_in_progress = True
+        session = {}
+        last_activity_at = None
+
+        # إظهار شاشة الدخول قبل أي عملية تنظيف قد تتعطل.
+        app_view.visible = False
+        login_view.visible = True
+        phone_step_col.visible = True
+        otp_step_col.visible = False
+        phone_input.value = ""
+        code_input.value = ""
+        otp_phone_hint.value = ""
+        account_info_text.value = "رقم الهاتف: --"
         balance_text.value = "الرصيد: --"
+        home_balance_text.value = "-- Coins"
         tasks_column.controls.clear()
-        status_text.value = "تم تسجيل الخروج."
-        await send_ui({"type": "logged_out"})
+        rewards_column.controls.clear()
+        history_column.controls.clear()
+        tasks_live_list.controls.clear()
+        tasks_live_box.visible = False
+        rewards_live_box.visible = False
+        tasks_spinner.visible = False
+        rewards_spinner.visible = False
+        status_text.value = reason
         page.update()
+
+        storage_failed = False
+        try:
+            await secure_storage.remove(SESSION_KEY)
+        except Exception:
+            storage_failed = True
+
+        try:
+            await api.close_client(APP_USER_ID)
+        except Exception:
+            pass
+
+        logout_in_progress = False
+        if storage_failed:
+            status_text.value = "تم الرجوع لشاشة الدخول، لكن تعذر حذف الجلسة المحفوظة. أعد محاولة تسجيل الخروج."
+            page.update()
+
+    async def on_logout(e=None):
+        await _logout_session("تم تسجيل الخروج. يمكنك تسجيل الدخول بحساب آخر.")
+
+    async def _check_idle_timeout():
+        if not session or last_activity_at is None or logout_in_progress:
+            return
+        if time.monotonic() - last_activity_at >= IDLE_TIMEOUT_SECONDS:
+            await _logout_session(
+                "🔒 تم تسجيل الخروج تلقائيًا لمرور 10 دقائق بدون نشاط."
+            )
+
+    async def _idle_timeout_monitor():
+        while True:
+            await asyncio.sleep(1)
+            await _check_idle_timeout()
+
+    def _on_app_lifecycle_change(e):
+        # الرجوع من الخلفية لا يُحسب كنشاط جديد.
+        if e.state in (
+            ft.AppLifecycleState.RESUME,
+            ft.AppLifecycleState.RESTART,
+            ft.AppLifecycleState.SHOW,
+        ):
+            page.run_task(_check_idle_timeout)
 
     page.bgcolor = "#030b1c"
     page.theme = ft.Theme(color_scheme_seed="#0066ff")
@@ -814,14 +893,16 @@ def main(page: ft.Page):
     )
 
     async def init_app():
+        nonlocal last_activity_at
         if await load_session():
+            last_activity_at = time.monotonic()
             await send_ui({"type": "authenticated"})
             await refresh_dashboard()
         else:
             await send_ui({"type": "auth_required"})
 
+    page.on_app_lifecycle_state_change = _on_app_lifecycle_change
+    page.run_task(_idle_timeout_monitor)
     page.run_task(init_app)
-
-
 if __name__ == "__main__":
     ft.run(main, assets_dir="assets")

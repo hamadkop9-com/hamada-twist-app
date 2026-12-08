@@ -28,73 +28,7 @@ def generate_device_headers(user_id: int):
 
 
 async def initialize_proxy_pool():
-    """Load and test public HTTP/SOCKS5 proxies."""
-    global _working_proxies
-
-    sources = {
-        "http": [
-            "https://raw.githubusercontent.com/Dahono-com/free-proxy-list/main/proxies/http.txt",
-            "https://raw.githubusercontent.com/maximilianfeix/free-proxy-list/main/http.txt",
-        ],
-        "socks5": [
-            "https://raw.githubusercontent.com/Dahono-com/free-proxy-list/main/proxies/socks5.txt",
-            "https://raw.githubusercontent.com/maximilianfeix/free-proxy-list/main/socks5.txt",
-        ],
-    }
-
-    candidates = set()
-
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as downloader:
-            for scheme, urls in sources.items():
-                for url in urls:
-                    try:
-                        response = await downloader.get(url)
-                        response.raise_for_status()
-                        for line in response.text.splitlines():
-                            address = line.strip().split("#", 1)[0].strip()
-                            if address and ":" in address:
-                                if "://" not in address:
-                                    address = f"{scheme}://{address}"
-                                candidates.add(address)
-                    except Exception as exc:
-                        logger.warning("Proxy list unavailable (%s): %s", scheme, exc)
-    except Exception:
-        logger.exception("Could not download proxy lists")
-
-    candidates = list(candidates)[:200]
-    semaphore = asyncio.Semaphore(25)
-
-    async def test_proxy(proxy):
-        async with semaphore:
-            try:
-                async with httpx.AsyncClient(
-                    proxy=proxy,
-                    timeout=4.0,
-                ) as test_client:
-                    response = await test_client.get("https://api.ipify.org")
-                    if response.status_code == 200 and response.text.strip():
-                        return proxy
-            except Exception:
-                return None
-        return None
-
-    results = await asyncio.gather(
-        *(test_proxy(proxy) for proxy in candidates),
-        return_exceptions=True,
-    )
-
-    _working_proxies = [
-        result for result in results if isinstance(result, str)
-    ]
-
-    logger.info(
-        "Proxy check finished: %s working out of %s. Direct fallback: %s",
-        len(_working_proxies),
-        len(candidates),
-        not bool(_working_proxies),
-    )
-
+    return
 
 def get_client(user_id: int):
     client = _clients.get(user_id)
@@ -112,12 +46,12 @@ def get_client(user_id: int):
         }
         headers.update(generate_device_headers(user_id))
 
-        egypt_proxies = [x.strip() for x in os.getenv("TWIST_EGYPT_PROXY", "").split(",") if x.strip()]
+        egypt_proxies = []
         if egypt_proxies:
-            proxy = random.choice(egypt_proxies)
+            proxy = None
             logger.info("Twist client using configured Egypt proxy.")
         elif _working_proxies:
-            proxy = random.choice(_working_proxies)
+            proxy = None
             logger.info("Twist client using a tested proxy.")
         else:
             proxy = None
@@ -204,11 +138,12 @@ async def _post(user_id: int, endpoint: str, payload: dict):
     response = await client.post(endpoint, json=payload)
 
     if response.is_error:
+        # Do not log response bodies: authentication or account details may
+        # be included in upstream error payloads.
         logger.error(
-            "Twist API Error | Endpoint: %s | Status: %s | Response: %s",
+            "Twist API Error | Endpoint: %s | Status: %s",
             endpoint,
             response.status_code,
-            response.text[:500],
         )
         response.raise_for_status()
 
@@ -590,6 +525,52 @@ async def get_twist_history(user_id: int, session: dict) -> list:
     return history_items
 
 
+
+def _log_operation_response(endpoint: str, response, data):
+    """Log response structure only; never log tokens or response bodies."""
+    is_json = isinstance(data, dict)
+    keys = sorted(str(k) for k in data.keys())[:30] if is_json else []
+
+    header = data.get("responseHeader") if is_json else None
+    header_keys = (
+        sorted(str(k) for k in header.keys())[:20]
+        if isinstance(header, dict) else []
+    )
+
+    app_status = None
+    if isinstance(header, dict):
+        value = header.get("statusCode")
+        if isinstance(value, (int, float)):
+            app_status = str(value)
+        elif isinstance(value, str) and value.isdigit():
+            app_status = value[:12]
+
+    denial_hint = False
+    if is_json:
+        for field in ("message", "error", "description"):
+            value = data.get(field)
+            if isinstance(value, str):
+                lowered = value.casefold()
+                if any(term in lowered for term in (
+                    "access denied", "unauthorized",
+                    "forbidden", "token expired",
+                )):
+                    denial_hint = True
+                    break
+
+    logger.info(
+        "Twist operation diagnostic | endpoint=%s | HTTP=%s | "
+        "JSON=%s | keys=%s | header_keys=%s | app_status=%s | "
+        "denial_hint=%s",
+        endpoint,
+        response.status_code,
+        is_json,
+        keys,
+        header_keys,
+        app_status,
+        denial_hint,
+    )
+
 async def execute_twist_task(user_id: int, session: dict, task_id: str, deep_link: str | None = None) -> dict:
     clean_id = str(task_id or "").strip()
     if not clean_id:
@@ -614,7 +595,11 @@ async def execute_twist_task(user_id: int, session: dict, task_id: str, deep_lin
     try:
         data = response.json()
     except ValueError:
-        data = {"raw": response.text[:200]}
+        data = {"_non_json": True}
+
+    _log_operation_response(
+        f"loyalty/action/{clean_id}", response, data
+    )
 
     if response.is_error:
         msg = None
@@ -624,6 +609,7 @@ async def execute_twist_task(user_id: int, session: dict, task_id: str, deep_lin
             "ok": False,
             "status_code": response.status_code,
             "message": str(msg or f"فشل الطلب (HTTP {response.status_code})"),
+            "retry_after": response.headers.get("Retry-After"),
             "data": data,
         }
 
@@ -653,7 +639,11 @@ async def redeem_twist_reward(user_id: int, session: dict, package_id: str) -> d
     try:
         data = response.json()
     except ValueError:
-        data = {"raw": response.text[:200]}
+        data = {"_non_json": True}
+
+    _log_operation_response(
+        f"loyalty/redeem/{clean_id}", response, data
+    )
 
     if response.is_error:
         msg = data.get("message") or data.get("error") if isinstance(data, dict) else None

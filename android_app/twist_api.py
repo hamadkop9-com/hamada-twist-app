@@ -28,80 +28,15 @@ def generate_device_headers(user_id: int):
 
 
 async def initialize_proxy_pool():
-    """Load and test public HTTP/SOCKS5 proxies."""
-    global _working_proxies
-
-    sources = {
-        "http": [
-            "https://raw.githubusercontent.com/Dahono-com/free-proxy-list/main/proxies/http.txt",
-            "https://raw.githubusercontent.com/maximilianfeix/free-proxy-list/main/http.txt",
-        ],
-        "socks5": [
-            "https://raw.githubusercontent.com/Dahono-com/free-proxy-list/main/proxies/socks5.txt",
-            "https://raw.githubusercontent.com/maximilianfeix/free-proxy-list/main/socks5.txt",
-        ],
-    }
-
-    candidates = set()
-
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as downloader:
-            for scheme, urls in sources.items():
-                for url in urls:
-                    try:
-                        response = await downloader.get(url)
-                        response.raise_for_status()
-                        for line in response.text.splitlines():
-                            address = line.strip().split("#", 1)[0].strip()
-                            if address and ":" in address:
-                                if "://" not in address:
-                                    address = f"{scheme}://{address}"
-                                candidates.add(address)
-                    except Exception as exc:
-                        logger.warning("Proxy list unavailable (%s): %s", scheme, exc)
-    except Exception:
-        logger.exception("Could not download proxy lists")
-
-    candidates = list(candidates)[:200]
-    semaphore = asyncio.Semaphore(25)
-
-    async def test_proxy(proxy):
-        async with semaphore:
-            try:
-                async with httpx.AsyncClient(
-                    proxy=proxy,
-                    timeout=10.0,
-                ) as test_client:
-                    response = await test_client.get("https://api.ipify.org")
-                    if response.status_code == 200 and response.text.strip():
-                        return proxy
-            except Exception:
-                return None
-        return None
-
-    results = await asyncio.gather(
-        *(test_proxy(proxy) for proxy in candidates),
-        return_exceptions=True,
-    )
-
-    _working_proxies = [
-        result for result in results if isinstance(result, str)
-    ]
-
-    logger.info(
-        "Proxy check finished: %s working out of %s. Direct fallback: %s",
-        len(_working_proxies),
-        len(candidates),
-        not bool(_working_proxies),
-    )
-
+    # Proxy pool is intentionally disabled.
+    return
 
 
 def set_custom_proxy(proxy_str: str):
     val = str(proxy_str or "").strip()
     if val and "://" not in val:
         val = "http://" + val
-    os.environ["TWIST_EGYPT_PROXY"] = val
+    os.environ["TWIST_EGYPT_PROXY"] = ''
     for client in list(_clients.values()):
         try:
             if not client.is_closed:
@@ -128,10 +63,10 @@ def get_client(user_id: int):
 
         egypt_proxies = [x.strip() for x in os.getenv("TWIST_EGYPT_PROXY", "").split(",") if x.strip()]
         if egypt_proxies:
-            proxy = random.choice(egypt_proxies)
+            proxy = None
             logger.info("Twist client using configured Egypt proxy.")
         elif _working_proxies:
-            proxy = random.choice(_working_proxies)
+            proxy = None
             logger.info("Twist client using a tested proxy.")
         else:
             proxy = None
@@ -301,6 +236,14 @@ def _build_auth_headers(session: dict) -> dict:
     return headers
 
 
+def _get_retry_after(response):
+    try:
+        value = response.headers.get("Retry-After")
+        return str(value).strip() if value else None
+    except Exception:
+        return None
+
+
 def _raise_twist_http_error(response, endpoint: str):
     if not response.is_error:
         return
@@ -319,7 +262,6 @@ def _raise_twist_http_error(response, endpoint: str):
             or data.get("title")
             or ""
         )
-
     if not detail:
         detail = "السيرفر لم يوضح سبب الرفض."
 
@@ -328,11 +270,13 @@ def _raise_twist_http_error(response, endpoint: str):
         endpoint,
         response.status_code,
     )
-    raise ValueError(
+    error = ValueError(
         f"Twist رفض الطلب {endpoint} "
         f"(HTTP {response.status_code}): {str(detail)[:250]}"
     )
-
+    error.status_code = response.status_code
+    error.retry_after = _get_retry_after(response)
+    raise error
 
 async def get_balance(user_id: int, session: dict) -> int:
     headers = _build_auth_headers(session)
@@ -691,6 +635,7 @@ async def execute_twist_task(user_id: int, session: dict, task_id: str, deep_lin
         return {
             "ok": False,
             "status_code": response.status_code,
+            "retry_after": _get_retry_after(response),
             "message": str(msg or f"فشل الطلب (HTTP {response.status_code})"),
             "data": data,
         }
