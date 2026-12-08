@@ -120,11 +120,19 @@ jobs:
                               if n.endswith("certifi/__init__.py"):
                                   prefix = n[:-len("certifi/__init__.py")]
                                   break
+                          import py_compile
+                          tmp_py = Path(tempfile.mktemp(suffix=".py"))
+                          tmp_pyc = Path(tempfile.mktemp(suffix=".pyc"))
+                          tmp_py.write_text(STANDALONE_INIT, encoding="utf-8")
+                          py_compile.compile(str(tmp_py), cfile=str(tmp_pyc), doraise=True)
+                          pyc_bytes = tmp_pyc.read_bytes()
+
                           for item in zin.infolist():
                               if item.filename.startswith(prefix + "certifi/"):
                                   continue
                               zout.writestr(item, zin.read(item.filename))
                           zout.writestr(prefix + "certifi/__init__.py", STANDALONE_INIT.encode("utf-8"))
+                          zout.writestr(prefix + "certifi/__init__.pyc", pyc_bytes)
                           zout.writestr(prefix + "certifi/cacert.pem", _cacert_bytes)
                       shutil.move(tmp_zip, zpath)
                       print("Patched zip successfully:", zpath)
@@ -134,6 +142,8 @@ jobs:
           subprocess.run(["flutter", "build", "apk", "--release", "--target-platform", "android-arm64"], cwd="build/flutter", env=env, check=True)
           built_apk = Path("build/flutter/build/app/outputs/flutter-apk/app-release.apk")
           assert built_apk.is_file(), f"Rebuilt APK not found at {built_apk}"
+          with zipfile.ZipFile(built_apk, "r") as az:
+              print("APK assets:", [n for n in az.namelist() if "flutter_assets" in n or "certifi" in n or n.endswith(".zip")])
           for target in Path("build/apk").glob("*.apk"):
               shutil.copy2(built_apk, target)
               print("Replaced artifact APK:", target)
