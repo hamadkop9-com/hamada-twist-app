@@ -96,13 +96,16 @@ jobs:
           _c_src = Path(_c.__file__).resolve().parent
           _cacert_bytes = (_c_src / "cacert.pem").read_bytes()
 
-          # 1) تعديل كل مجلدات site-packages و أي مجلد certifi تحت build/
-          for sp_dir in sp_candidates:
-              _c_dst = Path(sp_dir) / "certifi"
-              shutil.rmtree(_c_dst, ignore_errors=True)
-              shutil.copytree(_c_src, _c_dst)
-              (_c_dst / "__init__.py").write_text(STANDALONE_INIT, encoding="utf-8")
-              print("Patched dir:", _c_dst)
+            import py_compile as _pyc_mod
+            # 1) تعديل كل مجلدات site-packages و أي مجلد certifi تحت build/
+            for sp_dir in sp_candidates:
+                _c_dst = Path(sp_dir) / "certifi"
+                shutil.rmtree(_c_dst, ignore_errors=True)
+                shutil.copytree(_c_src, _c_dst)
+                _init_py = _c_dst / "__init__.py"
+                _init_py.write_text(STANDALONE_INIT, encoding="utf-8")
+                _pyc_mod.compile(str(_init_py), cfile=str(_c_dst / "__init__.pyc"), doraise=True)
+                print("Patched dir:", _c_dst, [f.name for f in _c_dst.iterdir()])
 
           # 2) البحث جوه كل ملفات .zip تحت build/ وتحديث certifi جواها لو موجودة
           for zpath in Path("build").rglob("*.zip"):
