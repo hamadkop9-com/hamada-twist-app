@@ -6,19 +6,33 @@ import os
 from pathlib import Path
 import flet as ft
 import flet_secure_storage as fss
-import certifi
-if not hasattr(certifi, "where"):
-    def _android_where():
-        for c in ("/etc/ssl/certs/ca-certificates.crt", "/system/etc/security/cacerts"):
-            if os.path.exists(c):
-                return c
-        return ""
-    certifi.where = _android_where
-import twist_api as api
 import sys
 _APP_DIR = str(Path(__file__).resolve().parent)
 if _APP_DIR not in sys.path:
     sys.path.insert(0, _APP_DIR)
+
+import certifi
+
+def _ensure_certifi_where():
+    if getattr(certifi, "__file__", None):
+        ca_path = Path(certifi.__file__).resolve().parent / "cacert.pem"
+        if ca_path.is_file():
+            certifi.where = lambda: str(ca_path)
+            return
+    bundled_ca = Path(_APP_DIR) / "cacert.pem"
+    if bundled_ca.is_file():
+        certifi.where = lambda: str(bundled_ca)
+        return
+    if not callable(getattr(certifi, "where", None)):
+        def _fallback_where():
+            for c in ("/etc/ssl/certs/ca-certificates.crt", "/system/etc/security/cacerts"):
+                if os.path.exists(c):
+                    return c
+            return ""
+        certifi.where = _fallback_where
+
+_ensure_certifi_where()
+import twist_api as api
 
 import theme as app_theme
 from storage import SessionStore, ActivityHistory, SESSION_KEY, APP_USER_ID, SESSION_FIELDS
