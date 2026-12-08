@@ -6,6 +6,14 @@ import os
 from pathlib import Path
 import flet as ft
 import flet_secure_storage as fss
+import certifi
+if not hasattr(certifi, "where"):
+    def _android_where():
+        for c in ("/etc/ssl/certs/ca-certificates.crt", "/system/etc/security/cacerts"):
+            if os.path.exists(c):
+                return c
+        return ""
+    certifi.where = _android_where
 import twist_api as api
 import sys
 _APP_DIR = str(Path(__file__).resolve().parent)
