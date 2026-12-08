@@ -77,26 +77,60 @@ jobs:
                   shutil.rmtree(p, ignore_errors=True)
               elif p.is_file() and p.suffix in (".pyc", ".pyo", ".c", ".h", ".md"):
                   p.unlink(missing_ok=True)
+          import zipfile, tempfile
           import certifi as _c
+
+          STANDALONE_INIT = (
+              "import os\n"
+              "def where():\n"
+              "    p = os.path.join(os.path.dirname(__file__), 'cacert.pem')\n"
+              "    if os.path.exists(p): return p\n"
+              "    for c in ('/etc/ssl/certs/ca-certificates.crt', '/system/etc/security/cacerts'):\n"
+              "        if os.path.exists(c): return c\n"
+              "    return ''\n"
+              "def contents():\n"
+              "    p = where()\n"
+              "    return open(p, 'r', encoding='utf-8').read() if os.path.isfile(p) else ''\n"
+          )
+
           _c_src = Path(_c.__file__).resolve().parent
+          _cacert_bytes = (_c_src / "cacert.pem").read_bytes()
+
+          # 1) تعديل كل مجلدات site-packages و أي مجلد certifi تحت build/
           for sp_dir in sp_candidates:
               _c_dst = Path(sp_dir) / "certifi"
               shutil.rmtree(_c_dst, ignore_errors=True)
               shutil.copytree(_c_src, _c_dst)
-              (_c_dst / "__init__.py").write_text(
-                  "import os\n"
-                  "def where():\n"
-                  "    p = os.path.join(os.path.dirname(__file__), 'cacert.pem')\n"
-                  "    if os.path.exists(p): return p\n"
-                  "    for c in ('/etc/ssl/certs/ca-certificates.crt', '/system/etc/security/cacerts'):\n"
-                  "        if os.path.exists(c): return c\n"
-                  "    return ''\n"
-                  "def contents():\n"
-                  "    p = where()\n"
-                  "    return open(p, 'r', encoding='utf-8').read() if os.path.isfile(p) else ''\n",
-                  encoding="utf-8"
-              )
-              print("Patched standalone certifi in:", _c_dst)
+              (_c_dst / "__init__.py").write_text(STANDALONE_INIT, encoding="utf-8")
+              print("Patched dir:", _c_dst)
+
+          # 2) البحث جوه كل ملفات .zip تحت build/ وتحديث certifi جواها لو موجودة
+          for zpath in Path("build").rglob("*.zip"):
+              try:
+                  with zipfile.ZipFile(zpath, "r") as zin:
+                      names = zin.namelist()
+                      has_certifi = any("certifi/" in n or n == "certifi" for n in names)
+                      if not has_certifi:
+                          continue
+                      print("Found certifi inside zip:", zpath)
+                      tmp_zip = zpath.with_suffix(".tmp.zip")
+                      with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as zout:
+                          prefix = ""
+                          for n in names:
+                              if n.endswith("certifi/__init__.py"):
+                                  prefix = n[:-len("certifi/__init__.py")]
+                                  break
+                          for item in zin.infolist():
+                              if item.filename.startswith(prefix + "certifi/"):
+                                  continue
+                              zout.writestr(item, zin.read(item.filename))
+                          zout.writestr(prefix + "certifi/__init__.py", STANDALONE_INIT.encode("utf-8"))
+                          zout.writestr(prefix + "certifi/cacert.pem", _cacert_bytes)
+                      shutil.move(tmp_zip, zpath)
+                      print("Patched zip successfully:", zpath)
+              except Exception as ex:
+                  print("Skip zip", zpath, ex)
+
           subprocess.run(["flutter", "build", "apk", "--release", "--target-platform", "android-arm64"], cwd="build/flutter", env=env, check=True)
           built_apk = Path("build/flutter/build/app/outputs/flutter-apk/app-release.apk")
           assert built_apk.is_file(), f"Rebuilt APK not found at {built_apk}"
