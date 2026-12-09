@@ -1,11 +1,13 @@
 import json
 import asyncio
 import random
+import re
 import time
 import os
 from pathlib import Path
 import flet as ft
 import flet_secure_storage as fss
+import httpx
 import sys
 _APP_DIR = str(Path(__file__).resolve().parent)
 if _APP_DIR not in sys.path:
@@ -53,6 +55,10 @@ SESSION_FIELDS = (
 )
 
 
+APP_VERSION = "0.1.1"
+UPDATE_METADATA_URL = "https://github.com/hamadkop9-com/hamada-twist-app/releases/download/latest/update.json"
+UPDATE_RELEASE_URL = "https://github.com/hamadkop9-com/hamada-twist-app/releases/tag/latest"
+
 def response_status(data):
     header = data.get("responseHeader", {}) if isinstance(data, dict) else {}
     if isinstance(header, str):
@@ -68,6 +74,8 @@ def response_status(data):
 def main(page: ft.Page):
     secure_storage = fss.SecureStorage()
     page.services.append(secure_storage)
+    url_launcher = ft.UrlLauncher()
+    page.services.append(url_launcher)
     page.title = "Hamada Twist"
     page.rtl = True
     page.theme_mode = ft.ThemeMode.DARK
@@ -124,11 +132,6 @@ def main(page: ft.Page):
     phone_input = ft.TextField(
         label="رقم الموبايل المصري (مثال: 010xxxxxxxx)",
         keyboard_type=ft.KeyboardType.PHONE,
-        text_align=ft.TextAlign.LEFT,
-    )
-    proxy_input = ft.TextField(
-        label="بروكسي مصري اختياري (مثال: 41.196.16.231:1981)",
-        keyboard_type=ft.KeyboardType.URL,
         text_align=ft.TextAlign.LEFT,
     )
     code_input = ft.TextField(
@@ -469,11 +472,11 @@ def main(page: ft.Page):
             content=ft.Text(f"هل تريد استبدال باقة ({pkg_name}) بتكلفة {cost_label}؟"),
             actions=[
                 ft.TextButton("إلغاء", on_click=close_dlg),
-                ft.FilledButton(
+                gradient_btn(
                     "تأكيد الاستبدال",
-                    on_click=confirm_dlg,
-                    bgcolor="#16A34A",
-                    color="#FFFFFF",
+                    confirm_dlg,
+                    colors=["#16A34A", "#22C55E"],
+                    icon=ft.Icons.CHECK_CIRCLE_ROUNDED,
                 ),
             ],
             actions_alignment=ft.MainAxisAlignment.END,
@@ -541,8 +544,6 @@ def main(page: ft.Page):
         status_text.value = "جاري إرسال كود التحقق..."
         await send_ui({"type": "status", "message": status_text.value})
 
-        if hasattr(api, "set_custom_proxy"):
-            api.set_custom_proxy(proxy_input.value or "")
         try:
             result = await api.send_code(APP_USER_ID, phone)
             if response_status(result) != "0":
@@ -700,6 +701,7 @@ def main(page: ft.Page):
         elif t == "authenticated":
             login_view.visible = False
             app_view.visible = True
+            select_tab(0)
             show_phone_step()
             account_info_text.value = f"رقم الهاتف: {session.get('phone', 'غير متاح')}"
             page.update()
@@ -748,7 +750,7 @@ def main(page: ft.Page):
             content=ft.Image(src="icon.png", width=size, height=size, fit=ft.BoxFit.COVER),
         )
 
-    for fld in (phone_input, proxy_input, code_input):
+    for fld in (phone_input, code_input):
         fld.border_radius = 16
         fld.bgcolor = "#041029"
         fld.border_color = "#0369a1"
@@ -756,9 +758,96 @@ def main(page: ft.Page):
         fld.cursor_color = "#00d2ff"
         fld.label_style = ft.TextStyle(color="#93c5fd", size=13)
 
-    phone_step_col = ft.Column(visible=True, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[phone_input, proxy_input, gradient_btn("إرسال كود التحقق", on_send_code, icon=ft.Icons.SEND_ROUNDED)])
+    phone_step_col = ft.Column(visible=True, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[phone_input, gradient_btn("إرسال كود التحقق", on_send_code, icon=ft.Icons.SEND_ROUNDED)])
     otp_step_col = ft.Column(visible=False, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[otp_phone_hint, code_input, gradient_btn("تأكيد الدخول", on_verify_code, icon=ft.Icons.LOGIN_ROUNDED), gradient_btn("تغيير رقم الموبايل", show_phone_step, icon=ft.Icons.ARROW_FORWARD_ROUNDED, outlined=True)])
     login_view = ft.Container(visible=True, expand=True, padding=20, gradient=ft.RadialGradient(center=ft.Alignment.TOP_LEFT, radius=1.4, colors=["#0a2861", "#030b1c"]), alignment=ft.Alignment.CENTER, content=ft.Container(padding=24, border_radius=26, gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=["#082254", "#04122e"]), border=ft.Border.all(1, "#0284c7"), shadow=ft.BoxShadow(blur_radius=30, color="#66000000"), content=ft.Column(tight=True, spacing=15, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[logo_badge(68, 36)]), ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=6, controls=[ft.Text("Hamada", size=26, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE), ft.Text("Twist", size=26, weight=ft.FontWeight.BOLD, italic=True, color="#38bdf8")]), ft.Text("اكسب .. اجمع .. استبدل", size=12, color="#93c5fd", text_align=ft.TextAlign.CENTER), ft.Divider(height=6, color="#0c3275"), phone_step_col, otp_step_col, status_text])))
+
+    update_status_text = ft.Text(
+        "يُرجى تثبيت أحدث إصدار للمتابعة.",
+        size=12,
+        color="#93c5fd",
+        text_align=ft.TextAlign.CENTER,
+    )
+
+    async def open_update_release(e=None):
+        try:
+            await url_launcher.launch_url(
+                UPDATE_RELEASE_URL,
+                mode=ft.LaunchMode.PLATFORM_DEFAULT,
+            )
+        except Exception as exc:
+            update_status_text.value = "تعذر فتح صفحة التحديث. حاول مرة أخرى."
+            print(f"Update link error: {type(exc).__name__}")
+            page.update()
+
+    update_view = ft.Container(
+        visible=False,
+        expand=True,
+        padding=20,
+        alignment=ft.Alignment.CENTER,
+        gradient=ft.RadialGradient(
+            center=ft.Alignment.TOP_LEFT,
+            radius=1.4,
+            colors=["#0a2861", "#030b1c"],
+        ),
+        content=ft.Container(
+            padding=24,
+            border_radius=26,
+            gradient=ft.LinearGradient(
+                begin=ft.Alignment.TOP_LEFT,
+                end=ft.Alignment.BOTTOM_RIGHT,
+                colors=["#082254", "#04122e"],
+            ),
+            border=ft.Border.all(1, "#0284c7"),
+            shadow=ft.BoxShadow(blur_radius=30, color="#66000000"),
+            content=ft.Column(
+                tight=True,
+                spacing=16,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                controls=[
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.CENTER,
+                        controls=[logo_badge(76, 38)],
+                    ),
+                    ft.Text(
+                        "تحديث إجباري",
+                        size=24,
+                        weight=ft.FontWeight.BOLD,
+                        color=ft.Colors.WHITE,
+                        text_align=ft.TextAlign.CENTER,
+                    ),
+                    ft.Text(
+                        "يتوفر إصدار أحدث من Hamada Twist. "
+                        "يجب تثبيت الإصدار الجديد قبل استخدام التطبيق.",
+                        size=14,
+                        color="#dbeafe",
+                        text_align=ft.TextAlign.CENTER,
+                    ),
+                    ft.Text(
+                        f"الإصدار الحالي: {APP_VERSION}",
+                        size=12,
+                        color="#93c5fd",
+                        text_align=ft.TextAlign.CENTER,
+                    ),
+                    gradient_btn(
+                        "تنزيل التحديث",
+                        open_update_release,
+                        colors=["#0066ff", "#00a6ff"],
+                        icon=ft.Icons.DOWNLOAD_ROUNDED,
+                    ),
+                    update_status_text,
+                    ft.Text(
+                        "بعد تنزيل APK، قد تحتاج إلى إزالة النسخة القديمة "
+                        "ثم تثبيت النسخة الجديدة. قد يؤدي ذلك إلى فقدان "
+                        "بيانات الجلسة المحفوظة على الهاتف.",
+                        size=11,
+                        color="#fbbf24",
+                        text_align=ft.TextAlign.CENTER,
+                    ),
+                ],
+            ),
+        ),
+    )
 
     def menu_card_btn(title_txt, subtitle_txt, icon, on_click, accent="#0066ff"):
         return ft.Container(
@@ -909,13 +998,58 @@ def main(page: ft.Page):
             expand=True,
             content=ft.Stack(
                 expand=True,
-                controls=[login_view, app_view],
+                controls=[login_view, app_view, update_view],
             ),
         )
     )
 
+    def version_key(value):
+        if not isinstance(value, str):
+            return None
+        value = value.strip()
+        if not re.fullmatch(r"\d+(?:\.\d+){1,2}", value):
+            return None
+        return tuple(int(part) for part in value.split("."))
+
+    async def check_mandatory_update():
+        try:
+            async with httpx.AsyncClient(
+                timeout=8.0,
+                follow_redirects=True,
+                headers={"Accept": "application/json"},
+            ) as client:
+                response = await client.get(UPDATE_METADATA_URL)
+                response.raise_for_status()
+                metadata = response.json()
+
+            remote_version = metadata.get("version") if isinstance(metadata, dict) else None
+            remote_key = version_key(remote_version)
+            local_key = version_key(APP_VERSION)
+
+            if remote_key is None or local_key is None:
+                return False
+
+            width = max(len(remote_key), len(local_key))
+            remote_key += (0,) * (width - len(remote_key))
+            local_key += (0,) * (width - len(local_key))
+
+            if remote_key > local_key:
+                login_view.visible = False
+                app_view.visible = False
+                update_view.visible = True
+                page.update()
+                return True
+
+        except Exception as exc:
+            # Fail open: a temporary network/API failure must not lock out users.
+            print(f"Update check skipped: {type(exc).__name__}")
+
+        return False
+
     async def init_app():
         nonlocal last_activity_at
+        if await check_mandatory_update():
+            return
         if await load_session():
             last_activity_at = time.monotonic()
             await send_ui({"type": "authenticated"})

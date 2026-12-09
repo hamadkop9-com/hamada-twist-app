@@ -79,16 +79,37 @@ jobs:
               print("Replaced artifact APK:", target)
           PY
 
+      - name: Create update metadata
+        run: |
+          python - <<'PY'
+          import json
+          import tomllib
+          from pathlib import Path
+
+          config = tomllib.loads(Path("android_app/pyproject.toml").read_text(encoding="utf-8"))
+          version = config["project"]["version"]
+          output = Path("android_app/build/apk/update.json")
+          output.write_text(
+              json.dumps({"version": version}, ensure_ascii=False),
+              encoding="utf-8",
+          )
+          print(f"Created update metadata for version {version}: {output}")
+          PY
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: hamada-twist-apk
-          path: android_app/build/apk/*.apk
+          path: |
+            android_app/build/apk/*.apk
+            android_app/build/apk/update.json
 
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: Hamada Twist Latest APK
-          files: android_app/build/apk/*.apk
+          files: |
+            android_app/build/apk/*.apk
+            android_app/build/apk/update.json
           make_latest: true
