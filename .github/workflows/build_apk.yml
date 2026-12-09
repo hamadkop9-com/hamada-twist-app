@@ -45,7 +45,7 @@ jobs:
       - name: Build Android APK
         working-directory: android_app
         run: |
-          flet build apk --project "HamadaTwist" --org com.hamada.twist --arch arm64-v8a --verbose
+          flet build apk --project "HamadaTwist" --org com.hamada.twist --bundle-id com.hamada.twist.hamadatwist --build-version 0.1.4 --build-number 2 --arch arm64-v8a --verbose
 
       - name: Disable Impeller in generated AndroidManifest and rebuild APK
         working-directory: android_app
