@@ -79,6 +79,61 @@ jobs:
               print("Replaced artifact APK:", target)
           PY
 
+      - name: Sign APK with stable release key
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          : "${ANDROID_KEYSTORE_BASE64:?Missing keystore secret}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing keystore password}"
+          : "${ANDROID_KEY_ALIAS:?Missing key alias}"
+          : "${ANDROID_KEY_PASSWORD:?Missing key password}"
+          test "$ANDROID_KEY_ALIAS" = "hamada"
+
+          TEMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TEMP_DIR"' EXIT
+          KEYSTORE="$TEMP_DIR/hamada-release.jks"
+
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          test -s "$KEYSTORE"
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$SDK_ROOT"
+
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -type f -name zipalign | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          test -x "$ZIPALIGN"
+
+          mapfile -d '' APK_FILES < <(find android_app/build/apk -maxdepth 1 -type f -name '*.apk' -print0)
+          test "${#APK_FILES[@]}" -gt 0
+
+          for APK in "${APK_FILES[@]}"; do
+            ALIGNED="$TEMP_DIR/aligned.apk"
+            SIGNED="$TEMP_DIR/signed.apk"
+
+            "$ZIPALIGN" -f -v 4 "$APK" "$ALIGNED"
+
+            "$APKSIGNER" sign \
+              --ks "$KEYSTORE" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --key-pass env:ANDROID_KEY_PASSWORD \
+              --out "$SIGNED" \
+              "$ALIGNED"
+
+            "$APKSIGNER" verify --verbose "$SIGNED"
+            mv "$SIGNED" "$APK"
+            rm -f "$ALIGNED"
+            echo "Successfully signed: $(basename "$APK")"
+          done
+
       - name: Create update metadata
         run: |
           python - <<'PY'
