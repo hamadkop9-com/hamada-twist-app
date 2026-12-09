@@ -469,15 +469,25 @@ def main(page: ft.Page):
         dlg = ft.AlertDialog(
             modal=True,
             title=ft.Text("تأكيد استبدال الباقة", weight=ft.FontWeight.BOLD),
-            content=ft.Text(f"هل تريد استبدال باقة ({pkg_name}) بتكلفة {cost_label}؟"),
+            content=ft.Column(
+                controls=[
+                    ft.Text(f"هل تريد استبدال باقة ({pkg_name}) بتكلفة {cost_label}؟"),
+                    ft.Container(
+                        width=240,
+                        content=gradient_btn(
+                            "تأكيد الاستبدال",
+                            confirm_dlg,
+                            colors=["#16A34A", "#22C55E"],
+                            icon=ft.Icons.CHECK_CIRCLE_ROUNDED,
+                        ),
+                    ),
+                ],
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=20,
+            ),
             actions=[
                 ft.TextButton("إلغاء", on_click=close_dlg),
-                gradient_btn(
-                    "تأكيد الاستبدال",
-                    confirm_dlg,
-                    colors=["#16A34A", "#22C55E"],
-                    icon=ft.Icons.CHECK_CIRCLE_ROUNDED,
-                ),
             ],
             actions_alignment=ft.MainAxisAlignment.END,
         )
