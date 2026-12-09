@@ -466,12 +466,36 @@ def main(page: ft.Page):
             page.pop_dialog()
             page.run_task(_run_redeem_confirmed, item)
 
+        cancel_btn = ft.Container(
+            on_click=close_dlg,
+            ink=True,
+            ink_color="#44ffffff",
+            border_radius=24,
+            padding=ft.Padding.symmetric(horizontal=22, vertical=11),
+            gradient=ft.LinearGradient(
+                begin=ft.Alignment.TOP_LEFT,
+                end=ft.Alignment.BOTTOM_RIGHT,
+                colors=["#334155", "#64748B"],
+            ),
+            border=ft.Border.all(1, "#94a3b8"),
+            alignment=ft.Alignment.CENTER,
+            content=ft.Row(
+                tight=True,
+                alignment=ft.MainAxisAlignment.CENTER,
+                spacing=6,
+                controls=[
+                    ft.Icon(ft.Icons.CLOSE_ROUNDED, size=18, color=ft.Colors.WHITE),
+                    ft.Text("إلغاء", size=14, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE),
+                ],
+            ),
+        )
+
         dlg = ft.AlertDialog(
             modal=True,
             title=ft.Text("تأكيد استبدال الباقة", weight=ft.FontWeight.BOLD),
             content=ft.Column(
                 controls=[
-                    ft.Text(f"هل تريد استبدال باقة ({pkg_name}) بتكلفة {cost_label}؟"),
+                    ft.Text(f"هل تريد استبدال باقة ({pkg_name}) بتكلفة {cost_label}؟", text_align=ft.TextAlign.CENTER),
                     ft.Container(
                         width=240,
                         content=gradient_btn(
@@ -487,9 +511,9 @@ def main(page: ft.Page):
                 spacing=20,
             ),
             actions=[
-                ft.TextButton("إلغاء", on_click=close_dlg),
+                cancel_btn,
             ],
-            actions_alignment=ft.MainAxisAlignment.END,
+            actions_alignment=ft.MainAxisAlignment.CENTER,
         )
         page.show_dialog(dlg)
 
