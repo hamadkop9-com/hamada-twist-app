@@ -1,19 +1,19 @@
 import flet as ft
 
 BG_DARK = "#030b1c"
-CARD_GRADIENT = ["#0a2a66", "#051536"]
-SUBCARD_GRADIENT = ["#071f4d", "#051433"]
-LIVE_BOX_GRADIENT = ["#09265e", "#051638"]
+CARD_GRADIENT = ["#0b1f3a", "#06101f"]
+SUBCARD_GRADIENT = ["#0e2748", "#081627"]
+LIVE_BOX_GRADIENT = ["#0e2748", "#081627"]
 
-NEON_BLUE_GRADIENT = ["#0066ff", "#00d2ff"]
+NEON_BLUE_GRADIENT = ["#0a84ff", "#00e5ff"]
 DANGER_GRADIENT = ["#9f1239", "#e11d48"]
 
-BORDER_PRIMARY = "#0ea5e9"
-BORDER_SUBTLE = "#0284c7"
-BORDER_LOCKED = "#1e3a8a"
-ACCENT_CYAN = "#00d2ff"
-TEXT_SOFT_BLUE = "#bae6fd"
-TEXT_MUTED_BLUE = "#93c5fd"
+BORDER_PRIMARY = "#1f6f9e"
+BORDER_SUBTLE = "#153a5c"
+BORDER_LOCKED = "#12304a"
+ACCENT_CYAN = "#00e5ff"
+TEXT_SOFT_BLUE = "#b9d9f2"
+TEXT_MUTED_BLUE = "#7fa6c9"
 
 
 def tap_feedback(page: ft.Page | None) -> None:
