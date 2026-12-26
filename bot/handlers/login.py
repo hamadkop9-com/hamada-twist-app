@@ -1,11 +1,12 @@
 import re
 import json
+import html
 import logging
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, ConversationHandler
 
-from bot.services.twist_api import send_code, verify_code
+from bot.services.twist_api import send_code, verify_code, initialize_twist_profile
 from bot.database.db import (
     register_user,
     add_twist_account,
@@ -13,6 +14,7 @@ from bot.database.db import (
 )
 
 PHONE, OTP = range(2)
+_AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 
 logger = logging.getLogger(__name__)
 
@@ -36,13 +38,13 @@ SESSION_FIELDS = (
 
 
 def normalize_phone(phone):
-    phone = re.sub(r"[\s+\-]", "", phone)
+    phone = re.sub(r"[\s+\-]", "", (phone or "").translate(_AR_DIGITS))
 
-    if phone.startswith("01") and len(phone) == 11:
-        return "2" + phone
-
-    if phone.startswith("201") and len(phone) == 12:
-        return phone
+    if phone.isascii() and phone.isdigit():
+        if phone.startswith("01") and len(phone) == 11:
+            return "2" + phone
+        if phone.startswith("201") and len(phone) == 12:
+            return phone
 
     raise ValueError("اكتب رقم مصري صحيح يبدأ بـ 01")
 
@@ -93,6 +95,8 @@ async def start_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def receive_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
     _refresh_auto_logout(context, update)
+    if not update.message or not update.message.text:
+        return PHONE
     try:
         await update.message.set_reaction("📱")
     except Exception:
@@ -139,6 +143,8 @@ async def receive_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cancel_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
     _refresh_auto_logout(context, update)
     query = update.callback_query
+    if not query:
+        return ConversationHandler.END
     await query.answer()
 
     context.user_data.pop("twist_phone", None)
@@ -150,11 +156,13 @@ async def cancel_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def receive_otp(update: Update, context: ContextTypes.DEFAULT_TYPE):
     _refresh_auto_logout(context, update)
+    if not update.message or not update.message.text:
+        return OTP
     try:
         await update.message.set_reaction("🔐")
     except Exception:
         pass
-    code = update.message.text.strip()
+    code = update.message.text.strip().translate(_AR_DIGITS)
     phone = context.user_data.get("twist_phone")
 
     if not phone:
@@ -163,7 +171,7 @@ async def receive_otp(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return ConversationHandler.END
 
-    if not code.isdigit() or not 4 <= len(code) <= 8:
+    if not code.isascii() or not code.isdigit() or not 4 <= len(code) <= 8:
         await update.message.reply_text(
             "❌ الكود غير صحيح. حاول مرة أخرى."
         )
@@ -196,6 +204,14 @@ async def receive_otp(update: Update, context: ContextTypes.DEFAULT_TYPE):
             for key in SESSION_FIELDS
             if key in result and result[key] not in (None, "")
         }
+
+        # نحفظ أي حقل تاني راجع من السيرفر (مثل idToken) بدون طباعة قيمه
+        for _k, _v in result.items():
+            if _k in session_data or _k == "responseHeader":
+                continue
+            if _v in (None, "", [], {}):
+                continue
+            session_data[_k] = _v
 
         if not any(
             session_data.get(key)
@@ -237,13 +253,18 @@ async def receive_otp(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return ConversationHandler.END
 
+        try:
+            await initialize_twist_profile(user.id, session_data, account_id=account_id)
+        except Exception:
+            logger.warning("Profile warmup after OTP verification had non-fatal error", exc_info=True)
+
         context.user_data.pop("twist_phone", None)
 
         from bot.main import main_menu, schedule_auto_logout
         schedule_auto_logout(context, user.id)
         await update.message.reply_text(
             "🔥 <b>تم الربط بنجاح!</b>\n"
-            f"<code>{phone}</code>\n\n"
+            f"<code>{html.escape(str(phone))}</code>\n\n"
             "🔐 تم حفظ جلسة الحساب بصورة مشفّرة.",
             parse_mode="HTML",
             message_effect_id="5046509860389126442",

@@ -55,7 +55,7 @@ SESSION_FIELDS = (
 )
 
 
-APP_VERSION = "0.1.4"
+APP_VERSION = "0.1.5"
 UPDATE_METADATA_URL = "https://github.com/hamadkop9-com/hamada-twist-app/releases/download/latest/update.json"
 UPDATE_RELEASE_URL = "https://github.com/hamadkop9-com/hamada-twist-app/releases/tag/latest"
 
@@ -180,6 +180,7 @@ def main(page: ft.Page):
             SESSION_KEY,
             json.dumps(session, ensure_ascii=False),
         )
+    api.set_session_persister(save_session)
 
     async def load_session():
         nonlocal session

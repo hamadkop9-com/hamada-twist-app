@@ -686,3 +686,124 @@ async def redeem_twist_reward(user_id: int, session: dict, package_id: str) -> d
         "code": str(code) if code else "",
         "data": data,
     }
+
+
+# ===== تجديد الجلسة تلقائيًا =====
+
+_session_persister = None
+
+def set_session_persister(fn):
+    global _session_persister
+    _session_persister = fn
+
+async def _persist_session(session: dict) -> None:
+    if _session_persister is None:
+        return
+    try:
+        await _session_persister(session)
+    except Exception:
+        logger.exception("Failed to persist refreshed Twist session")
+
+def _build_refresh_headers(user_id: int, session: dict) -> dict:
+    dev = generate_device_headers(user_id)
+    tg_device_id = str(session.get("tgDeviceId") or dev["DEVICE_ID"])
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Platform": "android",
+        "clientPlatform": "ANDROID_AUTO",
+        "AppVersion": "4.39.0",
+        "APP_VERSION": "4.39.0",
+        "DEVICE_ID": tg_device_id,
+        "DEVICE_TOKEN": str(session.get("deviceToken") or dev["DEVICE_TOKEN"]),
+        "TGDeviceId": tg_device_id,
+        "sessionId": str(session.get("sessionId") or dev["DEVICE_ID"]),
+    }
+    for field, header in (
+        ("token", "deadToken"),
+        ("tgToken", "TG-Token"),
+        ("tgRefreshToken", "TG-Refresh-Token"),
+        ("accessToken", "Access-Token"),
+    ):
+        if session.get(field):
+            headers[header] = str(session[field])
+    return headers
+
+async def refresh_session(user_id: int, session: dict) -> bool:
+    if not isinstance(session, dict):
+        return False
+    refresh_token = str(session.get("refreshToken") or "").strip()
+    if not refresh_token:
+        return False
+    try:
+        response = await get_client(user_id).post(
+            "mondia/getToken",
+            headers=_build_refresh_headers(user_id, session),
+            json={"refresh_token": refresh_token, "grant_type": "token"},
+        )
+    except Exception:
+        logger.exception("Twist refresh transport failure")
+        return False
+
+    if response.is_error:
+        logger.warning("Twist refresh rejected | HTTP=%s", response.status_code)
+        return False
+
+    try:
+        data = response.json()
+    except Exception:
+        return False
+    if not isinstance(data, dict):
+        return False
+
+    header = data.get("responseHeader")
+    if isinstance(header, dict) and str(header.get("statusCode", "0")) not in ("0", ""):
+        logger.warning("Twist refresh status=%s", header.get("statusCode"))
+        return False
+
+    id_token = data.get("idToken") or data.get("access_token") or data.get("accessToken")
+    if not id_token:
+        logger.warning("Twist refresh returned no token")
+        return False
+
+    session["token"] = str(id_token)
+    if data.get("access_token"):
+        session["accessToken"] = str(data["access_token"])
+    if data.get("refresh_token"):
+        session["refreshToken"] = str(data["refresh_token"])
+    if data.get("tgAccessToken"):
+        session["tgToken"] = str(data["tgAccessToken"])
+    if data.get("tgRefreshToken"):
+        session["tgRefreshToken"] = str(data["tgRefreshToken"])
+    if data.get("tgDeviceId"):
+        session["tgDeviceId"] = str(data["tgDeviceId"])
+    if data.get("userId"):
+        session["userId"] = str(data["userId"])
+
+    await _persist_session(session)
+    logger.info("Twist session refreshed")
+    return True
+
+def _with_refresh(fn):
+    async def wrapper(user_id, session, *args, **kwargs):
+        try:
+            return await fn(user_id, session, *args, **kwargs)
+        except Exception as exc:
+            if getattr(exc, "status_code", None) in (401, 403) and isinstance(session, dict):
+                if await refresh_session(user_id, session):
+                    return await fn(user_id, session, *args, **kwargs)
+            raise
+
+    wrapper.__name__ = getattr(fn, "__name__", "wrapped")
+    return wrapper
+
+for _name in (
+    "get_balance",
+    "get_twist_tasks",
+    "get_twist_rewards",
+    "get_twist_history",
+    "execute_twist_task",
+    "redeem_twist_reward",
+):
+    if _name in globals() and callable(globals()[_name]):
+        globals()[_name] = _with_refresh(globals()[_name])

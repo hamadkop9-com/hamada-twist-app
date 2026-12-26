@@ -1,18 +1,58 @@
-import hashlib
-import os
-import uuid
-import httpx
-import logging
 import asyncio
-import random
+import hashlib
+import html
+import logging
+import re
+import uuid
+from datetime import datetime
+from urllib.parse import quote
+
+import httpx
 
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.twistmena.com/music/"
-TIMEOUT = 20.0
+TIMEOUT = httpx.Timeout(45.0, connect=15.0, read=45.0, write=20.0)
+
+_ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+_RETRYABLE_ERRORS = (
+    httpx.ReadTimeout,
+    httpx.ConnectTimeout,
+    httpx.ConnectError,
+    httpx.PoolTimeout,
+    httpx.RemoteProtocolError,
+)
 
 _clients = {}
 _working_proxies = []
+_refresh_locks: dict[int, asyncio.Lock] = {}
+_refresh_unsupported_users: set[int] = set()
+_dead_refresh_eps: set[str] = set()
+
+
+def _safe_int(value, default: int = 0) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _is_valid_path_segment(value: str) -> bool:
+    if not value:
+        return False
+    if any(ch in value for ch in ("/", "\\", "?", "#")) or ".." in value:
+        return False
+    return True
+
+
+def _get_refresh_lock(user_id: int) -> asyncio.Lock:
+    lock = _refresh_locks.get(user_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _refresh_locks[user_id] = lock
+    return lock
 
 
 def generate_device_headers(user_id: int):
@@ -30,6 +70,7 @@ def generate_device_headers(user_id: int):
 async def initialize_proxy_pool():
     return
 
+
 def get_client(user_id: int):
     client = _clients.get(user_id)
     if client is None or client.is_closed:
@@ -46,22 +87,11 @@ def get_client(user_id: int):
         }
         headers.update(generate_device_headers(user_id))
 
-        egypt_proxies = []
-        if egypt_proxies:
-            proxy = None
-            logger.info("Twist client using configured Egypt proxy.")
-        elif _working_proxies:
-            proxy = None
-            logger.info("Twist client using a tested proxy.")
-        else:
-            proxy = None
-            logger.info("Twist client using direct connection.")
-
         client = httpx.AsyncClient(
             base_url=BASE_URL,
             timeout=TIMEOUT,
             headers=headers,
-            proxy=proxy,
+            proxy=None,
         )
         _clients[user_id] = client
     return client
@@ -95,7 +125,8 @@ async def close_clients(application=None):
 
 
 def format_phone(phone: str):
-    value = "".join(str(phone).strip().split()).replace("-", "")
+    value = str(phone).translate(_ARABIC_DIGITS)
+    value = re.sub(r"[\s\-().]+", "", value)
 
     if value.startswith("+"):
         value = value[1:]
@@ -120,7 +151,7 @@ def build_send_code_payload(phone: str):
 
 
 def build_verify_payload(phone: str, code: str):
-    code = str(code).strip()
+    code = str(code).translate(_ARABIC_DIGITS).strip()
 
     if not code.isdigit() or not 4 <= len(code) <= 8:
         raise ValueError("كود التحقق غير صحيح.")
@@ -134,12 +165,27 @@ def build_verify_payload(phone: str, code: str):
 
 
 async def _post(user_id: int, endpoint: str, payload: dict):
-    client = get_client(user_id)
-    response = await client.post(endpoint, json=payload)
+    response = None
+    last_exc = None
+    for attempt in range(3):
+        try:
+            client = get_client(user_id)
+            response = await client.post(endpoint, json=payload)
+            break
+        except _RETRYABLE_ERRORS as exc:
+            last_exc = exc
+            logger.warning(
+                "Twist _post timeout/error on %s (attempt %d/3): %s",
+                endpoint, attempt + 1, exc,
+            )
+            await close_client(user_id)
+            if attempt < 2:
+                await asyncio.sleep(2.0 * (attempt + 1))
+
+    if response is None:
+        raise last_exc or RuntimeError("Twist request failed without a response")
 
     if response.is_error:
-        # Do not log response bodies: authentication or account details may
-        # be included in upstream error payloads.
         logger.error(
             "Twist API Error | Endpoint: %s | Status: %s",
             endpoint,
@@ -147,10 +193,36 @@ async def _post(user_id: int, endpoint: str, payload: dict):
         )
         response.raise_for_status()
 
-    data = response.json()
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise ValueError("استجابة غير صالحة (ليست JSON) من Twist.") from exc
 
     if not isinstance(data, dict):
         raise ValueError("استجابة غير متوقعة من Twist.")
+
+    for nest in ("data", "result", "body", "payload", "response"):
+        nested = data.get(nest)
+        if isinstance(nested, dict):
+            for k, v in nested.items():
+                data.setdefault(k, v)
+
+    hdr_map = {
+        "tg-token": "tgToken",
+        "tg-refresh-token": "tgRefreshToken",
+        "access-token": "accessToken",
+        "refresh-token": "refreshToken",
+        "tgdeviceid": "tgDeviceId",
+        "device-id": "tgDeviceId",
+    }
+    for h_key, d_key in hdr_map.items():
+        val = response.headers.get(h_key)
+        if val and not data.get(d_key):
+            data[d_key] = val
+
+    auth_hdr = response.headers.get("authorization")
+    if auth_hdr and not data.get("token"):
+        data["token"] = auth_hdr.replace("Bearer ", "").replace("bearer ", "").strip()
 
     return data
 
@@ -201,48 +273,396 @@ def _build_auth_headers(session: dict) -> dict:
     return headers
 
 
-async def get_balance(user_id: int, session: dict) -> int:
-    headers = _build_auth_headers(session)
+_SAFE_RETRY_POST_ENDPOINTS = frozenset({
+    "register/getProfile",
+    "register/createProfile",
+})
 
-    response = await get_client(user_id).get(
+_AUTH_ERROR_KEYWORDS = (
+    "unauthorized",
+    "token expired",
+    "invalid token",
+    "invalid id token",
+    "invalid authorization",
+    "session expired",
+    "unauthenticated",
+    "jwt expired",
+)
+
+_BUSINESS_DENIAL_KEYWORDS = (
+    "not eligible",
+    "insufficient",
+    "already redeemed",
+    "already claimed",
+    "already completed",
+    "daily limit",
+    "limit reached",
+    "out of stock",
+    "quota",
+    "not subscribed",
+    "subscription required",
+)
+
+
+def _extract_error_texts(data) -> list[str]:
+    texts: list[str] = []
+    if not isinstance(data, dict):
+        return texts
+    if data.get("_non_json") and isinstance(data.get("_text"), str):
+        texts.append(data["_text"])
+    for field in ("message", "error", "description", "title", "detail"):
+        val = data.get(field)
+        if isinstance(val, str) and val.strip():
+            texts.append(val)
+    fault = data.get("fault")
+    if isinstance(fault, dict):
+        for field in ("message", "description", "detail"):
+            val = fault.get(field)
+            if isinstance(val, str) and val.strip():
+                texts.append(val)
+    header = data.get("responseHeader")
+    if isinstance(header, dict):
+        for field in ("statusDescription", "message"):
+            val = header.get(field)
+            if isinstance(val, str) and val.strip():
+                texts.append(val)
+    return texts
+
+
+def _is_auth_failure(status_code: int | None, data=None) -> bool:
+    if status_code == 401:
+        return True
+    texts = _extract_error_texts(data)
+    combined_low = " | ".join(t.casefold() for t in texts)
+    if any(k in combined_low for k in _AUTH_ERROR_KEYWORDS):
+        return True
+    if isinstance(data, dict):
+        fault = data.get("fault")
+        if isinstance(fault, dict):
+            base_code = str(fault.get("baseCode") or "")
+            fault_code = str(fault.get("code") or "")
+            if base_code == "401" or fault_code in ("401", "4011"):
+                return True
+        header = data.get("responseHeader")
+        if isinstance(header, dict):
+            if str(header.get("statusCode") or "") == "401":
+                return True
+    if status_code == 403:
+        if combined_low and any(k in combined_low for k in _BUSINESS_DENIAL_KEYWORDS):
+            return False
+        return True
+    return False
+
+def _body_hint(data) -> str:
+    if isinstance(data, dict):
+        if data.get("_non_json"):
+            return (data.get("_text") or "").strip()[:200] or "(non-json reply)"
+        fault = data.get("fault")
+        if isinstance(fault, dict):
+            f_msg = fault.get("message")
+            f_code = fault.get("code") or fault.get("baseCode")
+            if isinstance(f_msg, str) and f_msg.strip():
+                hint = f_msg.strip()[:180]
+                if f_code is not None and str(f_code).strip():
+                    hint = f"{hint} (code {f_code})"
+                return hint[:200]
+        for field in ("message", "error", "description", "title", "detail"):
+            val = data.get(field)
+            if isinstance(val, str) and val.strip():
+                return val.strip()[:200]
+        header = data.get("responseHeader")
+        if isinstance(header, dict):
+            for field in ("statusDescription", "message", "statusCode"):
+                if header.get(field):
+                    return str(header[field])[:200]
+    return ""
+
+
+def _ensure_ok(response, data):
+    if not response.is_error:
+        return
+    hint = _body_hint(data)
+    msg = "HTTP %s" % response.status_code
+    if response.status_code in (401, 403):
+        msg += " - التوكن انتهى أو الحساب مش مفعل. سجل دخول من زر دخول برقم الهاتف"
+    if hint:
+        msg += ": " + hint
+    raise httpx.HTTPStatusError(msg, request=response.request, response=response)
+
+
+def _build_refresh_headers(user_id: int, session: dict) -> dict:
+    dev = generate_device_headers(user_id)
+    tg_device_id = str(session.get("tgDeviceId") or dev["DEVICE_ID"])
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Platform": "android",
+        "clientPlatform": "ANDROID_AUTO",
+        "AppVersion": "4.39.0",
+        "APP_VERSION": "4.39.0",
+        "DEVICE_ID": tg_device_id,
+        "DEVICE_TOKEN": str(session.get("deviceToken") or ""),
+        "TGDeviceId": tg_device_id,
+        "sessionId": str(session.get("sessionId") or dev["DEVICE_ID"]),
+    }
+    if session.get("token"):
+        headers["deadToken"] = str(session["token"])
+    if session.get("tgToken"):
+        headers["TG-Token"] = str(session["tgToken"])
+    if session.get("tgRefreshToken"):
+        headers["TG-Refresh-Token"] = str(session["tgRefreshToken"])
+    if session.get("accessToken"):
+        headers["Access-Token"] = str(session["accessToken"])
+    return headers
+
+
+def _extract_refreshed_tokens(payload: dict, response: httpx.Response, base_session: dict) -> dict | None:
+    if not isinstance(payload, dict):
+        return None
+    flat = dict(payload)
+    for nest in ("data", "result", "body", "payload", "response"):
+        nested = flat.get(nest)
+        if isinstance(nested, dict):
+            for k, v in nested.items():
+                flat.setdefault(k, v)
+
+    id_token = flat.get("idToken") or flat.get("token")
+    access_token = flat.get("access_token") or flat.get("accessToken")
+    refresh_token = flat.get("refresh_token") or flat.get("refreshToken")
+    tg_token = flat.get("tgAccessToken") or flat.get("tgToken")
+    tg_device_id = flat.get("tgDeviceId")
+    tg_refresh_token = flat.get("tgRefreshToken")
+    ext_user_id = flat.get("userId")
+
+    hdr_map = {
+        "tg-token": "tgToken",
+        "tg-refresh-token": "tgRefreshToken",
+        "access-token": "accessToken",
+        "refresh-token": "refreshToken",
+        "tgdeviceid": "tgDeviceId",
+    }
+    hdr_vals = {f: response.headers.get(h) for h, f in hdr_map.items() if response.headers.get(h)}
+    auth_hdr = response.headers.get("authorization")
+    if auth_hdr and not id_token:
+        id_token = auth_hdr.replace("Bearer ", "").replace("bearer ", "").strip()
+
+    id_token = id_token or None
+    access_token = access_token or hdr_vals.get("accessToken") or None
+    refresh_token = refresh_token or hdr_vals.get("refreshToken") or None
+    tg_token = tg_token or hdr_vals.get("tgToken") or None
+    tg_device_id = tg_device_id or hdr_vals.get("tgDeviceId") or None
+    tg_refresh_token = tg_refresh_token or hdr_vals.get("tgRefreshToken") or None
+
+    if not any((id_token, access_token, tg_token)):
+        return None
+
+    updated = dict(base_session)
+    if id_token:
+        updated["token"] = str(id_token)
+    if access_token:
+        updated["accessToken"] = str(access_token)
+    if refresh_token:
+        updated["refreshToken"] = str(refresh_token)
+    if tg_token:
+        updated["tgToken"] = str(tg_token)
+    if tg_device_id:
+        updated["tgDeviceId"] = str(tg_device_id)
+    if tg_refresh_token:
+        updated["tgRefreshToken"] = str(tg_refresh_token)
+    if ext_user_id:
+        updated["userId"] = str(ext_user_id)
+    return updated
+
+def _persist_refreshed_session(user_id: int, account_id: int | None, updated_session: dict) -> bool:
+    from bot.database.db import get_twist_account, update_twist_session
+
+    target_account_id = account_id
+    if target_account_id is None:
+        active = get_twist_account(user_id)
+        if active is not None and active["id"] is not None:
+            target_account_id = int(active["id"])
+    if target_account_id is None:
+        logger.warning("Cannot persist refreshed Twist session: no account_id resolved for user %s", user_id)
+        return False
+    return bool(update_twist_session(user_id, target_account_id, updated_session))
+
+
+async def refresh_twist_session(
+    user_id: int,
+    session: dict,
+    account_id: int | None = None,
+) -> dict | None:
+    """Refresh Twist session tokens via POST mondia/getToken without logging sensitive values."""
+    if not isinstance(session, dict):
+        return None
+    initial_refresh = str(session.get("refreshToken") or "").strip()
+    if not initial_refresh:
+        logger.info("Twist refresh skipped: missing refreshToken for user %s", user_id)
+        return None
+
+    lock = _get_refresh_lock(int(user_id))
+    async with lock:
+        current_refresh = str(session.get("refreshToken") or "").strip()
+        if not current_refresh:
+            return None
+        if current_refresh != initial_refresh and session.get("token"):
+            return dict(session)
+
+        req_headers = _build_refresh_headers(int(user_id), session)
+        payload = {"refresh_token": current_refresh, "grant_type": "token"}
+
+        try:
+            client = get_client(int(user_id))
+            response = await client.post("mondia/getToken", headers=req_headers, json=payload)
+        except Exception as exc:
+            logger.warning("Twist refresh transport failure | user=%s | error=%s", user_id, type(exc).__name__)
+            await close_client(int(user_id))
+            return None
+
+        if response.is_error:
+            logger.warning("Twist refresh rejected | user=%s | HTTP=%s", user_id, response.status_code)
+            return None
+
+        try:
+            data = response.json() if response.content else {}
+        except ValueError:
+            logger.warning("Twist refresh returned non-JSON body | user=%s", user_id)
+            return None
+
+        updated = _extract_refreshed_tokens(data, response, session)
+        if not updated:
+            logger.warning("Twist refresh response missing expected token fields | user=%s", user_id)
+            return None
+
+        try:
+            persisted = _persist_refreshed_session(int(user_id), account_id, updated)
+            if not persisted:
+                logger.warning("Twist refresh succeeded but DB update returned False | user=%s", user_id)
+        except Exception as exc:
+            logger.error("Failed to persist refreshed Twist session | user=%s | error=%s", user_id, type(exc).__name__)
+            return None
+
+        _refresh_unsupported_users.discard(int(user_id))
+        logger.info("Twist session refreshed successfully | user=%s", user_id)
+        return updated
+
+
+async def _send_with_retry(
+    user_id: int,
+    method: str,
+    endpoint: str,
+    req_headers: dict,
+    json_payload: dict | None = None,
+) -> httpx.Response:
+    method = method.upper()
+    attempts = 3 if method == "GET" else 1
+    for attempt in range(attempts):
+        try:
+            client = get_client(user_id)
+            if method == "GET":
+                return await client.get(endpoint, headers=req_headers)
+            return await client.post(endpoint, headers=req_headers, json=json_payload)
+        except _RETRYABLE_ERRORS:
+            logger.warning("Twist request transport error | method=%s endpoint=%s attempt=%s/%s", method, endpoint, attempt + 1, attempts)
+            await close_client(user_id)
+            if method != "GET" or attempt + 1 >= attempts:
+                raise
+            await asyncio.sleep(2.5 * (attempt + 1))
+    raise RuntimeError("Twist request failed without a response")
+
+
+def _can_auto_replay_after_refresh(method: str, endpoint: str) -> bool:
+    if method.upper() == "GET":
+        return True
+    return str(endpoint or "").strip().lstrip("/") in _SAFE_RETRY_POST_ENDPOINTS
+
+
+async def _request_with_refresh(
+    user_id: int,
+    session: dict,
+    method: str,
+    endpoint: str,
+    *,
+    headers: dict | None = None,
+    json_payload: dict | None = None,
+    account_id: int | None = None,
+) -> tuple[httpx.Response, dict]:
+    current_session = dict(session) if isinstance(session, dict) else {}
+    req_headers = _build_auth_headers(current_session)
+    if headers:
+        req_headers.update(headers)
+    resp = await _send_with_retry(user_id, method, endpoint, req_headers, json_payload)
+    try:
+        data = resp.json() if resp.content else {}
+        if not isinstance(data, dict):
+            data = {"_raw": data}
+    except ValueError:
+        data = {"_non_json": True, "_text": (resp.text or "")[:300]}
+
+    if _is_auth_failure(resp.status_code, data):
+        refreshed = await refresh_twist_session(user_id, current_session, account_id=account_id)
+        if refreshed:
+            session.clear()
+            session.update(refreshed)
+            if _can_auto_replay_after_refresh(method, endpoint):
+                retry_headers = _build_auth_headers(refreshed)
+                if headers:
+                    retry_headers.update(headers)
+                resp = await _send_with_retry(user_id, method, endpoint, retry_headers, json_payload)
+                try:
+                    data = resp.json() if resp.content else {}
+                    if not isinstance(data, dict):
+                        data = {"_raw": data}
+                except ValueError:
+                    data = {"_non_json": True, "_text": (resp.text or "")[:300]}
+            else:
+                logger.info("Session refreshed on non-idempotent POST %s; skipping automatic replay", endpoint)
+    return resp, data
+
+
+async def get_balance(user_id: int, session: dict, account_id: int | None = None) -> int:
+    response, data = await _request_with_refresh(
+        user_id,
+        session,
+        "GET",
         "loyalty/balance",
-        headers=headers,
+        account_id=account_id,
     )
-    response.raise_for_status()
-
-    data = response.json()
+    _ensure_ok(response, data)
 
     if not isinstance(data, dict) or "balance" not in data:
         raise ValueError("استجابة الرصيد غير متوقعة من Twist.")
 
+    raw_balance = data["balance"]
+    if isinstance(raw_balance, bool) or raw_balance is None:
+        raise ValueError("قيمة الرصيد المستلمة غير صالحة.")
+
     try:
-        return int(data["balance"])
+        return int(raw_balance)
     except (TypeError, ValueError):
         raise ValueError("قيمة الرصيد المستلمة غير صالحة.")
 
 
 def _clean_html(text: str) -> str:
-    import re
+    text = html.unescape(text)
     text = re.sub(r"<br\s*/?>", " - ", text, flags=re.IGNORECASE)
     text = re.sub(r"<[^>]+>", "", text)
     return " ".join(text.split())
 
 
-async def get_twist_tasks(user_id: int, session: dict) -> dict:
-    headers = _build_auth_headers(session)
-    headers["X-App-OS"] = "ANDROID"
-    headers["X-App-Version"] = "4.39.0"
-
-    response = await get_client(user_id).get(
+async def get_twist_tasks(user_id: int, session: dict, account_id: int | None = None) -> dict:
+    response, data = await _request_with_refresh(
+        user_id,
+        session,
+        "GET",
         "user/v3/loyalty/achievements",
-        headers=headers,
+        headers={"X-App-OS": "ANDROID", "X-App-Version": "4.39.0"},
+        account_id=account_id,
     )
-    response.raise_for_status()
-    data = response.json()
+    _ensure_ok(response, data)
 
     if not isinstance(data, dict):
         raise ValueError("استجابة المهام غير متوقعة من Twist.")
-
 
     categorized = {"new": [], "active": [], "completed": []}
 
@@ -263,7 +683,7 @@ async def get_twist_tasks(user_id: int, session: dict) -> dict:
                     continue
 
                 rewarded = badge.get("rewarded") is True
-                coins = badge.get("coins") or 0
+                coins = _safe_int(badge.get("coins"), 0)
 
                 task = {
                     "id": badge.get("id"),
@@ -278,7 +698,7 @@ async def get_twist_tasks(user_id: int, session: dict) -> dict:
                     ),
                     "reward": f"{coins} Coins" if coins else "حسب التفاعل",
                     "rewarded": rewarded,
-                "deepLink": badge.get("deepLink"),
+                    "deepLink": badge.get("deepLink"),
                 }
 
                 if rewarded:
@@ -292,23 +712,41 @@ async def get_twist_tasks(user_id: int, session: dict) -> dict:
             if not isinstance(item, dict):
                 continue
 
-            progress = item.get("progress") or 0
-            total = item.get("total") or 0
-            earned = item.get("earnedCoins") or 0
+            progress = _safe_int(item.get("progress"), 0)
+            total = _safe_int(item.get("total"), 0)
+            earned = _safe_int(item.get("earnedCoins"), 0)
 
             milestones = item.get("milestoneToCoins")
             if not isinstance(milestones, dict):
                 milestones = {}
 
-            try:
-                next_coins = milestones.get(str(int(progress) + 1), 0)
-            except (TypeError, ValueError):
-                next_coins = 0
+            next_step = None
+            next_coins = 0
+            parsed_milestones = []
+            for k, v in milestones.items():
+                if isinstance(k, bool):
+                    continue
+                try:
+                    step_num = int(k)
+                except (TypeError, ValueError):
+                    continue
+                coins_num = _safe_int(v, 0)
+                if step_num > progress and coins_num > 0:
+                    parsed_milestones.append((step_num, coins_num))
+            if parsed_milestones:
+                next_step, next_coins = min(parsed_milestones, key=lambda pair: pair[0])
 
-            if next_coins and earned:
-                reward = f"{next_coins} Coins (المكتسب: {earned} Coins)"
-            elif next_coins:
-                reward = f"{next_coins} Coins"
+            if next_coins:
+                reward_part = (
+                    f"{next_coins} Coins"
+                    if next_step == progress + 1
+                    else f"{next_coins} Coins (عند {next_step})"
+                )
+                reward = (
+                    f"{reward_part} (المكتسب: {earned} Coins)"
+                    if earned
+                    else reward_part
+                )
             elif earned:
                 reward = f"المكتسب: {earned} Coins"
             else:
@@ -330,20 +768,14 @@ async def get_twist_tasks(user_id: int, session: dict) -> dict:
                 "resetsAt": item.get("resetsAt"),
             }
 
-            if (
-                isinstance(progress, (int, float))
-                and isinstance(total, (int, float))
-                and total > 0
-                and progress >= total
-            ):
+            if total > 0 and progress >= total:
                 categorized["completed"].append(task)
-            elif isinstance(progress, (int, float)) and progress > 0:
+            elif progress > 0:
                 categorized["active"].append(task)
             else:
                 categorized["new"].append(task)
 
     return categorized
-
 
 
 def build_task_plan(tasks: dict) -> dict:
@@ -386,22 +818,22 @@ def build_task_plan(tasks: dict) -> dict:
 
     return plan
 
-async def get_twist_rewards(user_id: int, session: dict) -> dict:
-    headers = _build_auth_headers(session)
-    headers["X-App-OS"] = "ANDROID"
-    headers["X-App-Version"] = "4.39.0"
 
-    response = await get_client(user_id).get(
+async def get_twist_rewards(user_id: int, session: dict, account_id: int | None = None) -> dict:
+    response, data = await _request_with_refresh(
+        user_id,
+        session,
+        "GET",
         "user/v2/loyalty/packages",
-        headers=headers,
+        headers={"X-App-OS": "ANDROID", "X-App-Version": "4.39.0"},
+        account_id=account_id,
     )
-    response.raise_for_status()
+    _ensure_ok(response, data)
 
-    data = response.json()
     if not isinstance(data, dict):
         raise ValueError("استجابة المكافآت غير متوقعة من Twist.")
 
-    balance = int(data.get("balance") or 0)
+    balance = _safe_int(data.get("balance"), 0)
     rewards_list = []
 
     def extract_pkg(pkg: dict, category: str):
@@ -410,7 +842,7 @@ async def get_twist_rewards(user_id: int, session: dict) -> dict:
 
         name = _clean_html(str(pkg.get("name") or "هدية Twist"))
         desc = _clean_html(str(pkg.get("description") or ""))
-        cost = int(pkg.get("cost") or 0)
+        cost = _safe_int(pkg.get("cost"), 0)
         available = bool(pkg.get("available", True))
 
         how_to = pkg.get("howToClaim")
@@ -439,7 +871,7 @@ async def get_twist_rewards(user_id: int, session: dict) -> dict:
         packages = {}
 
     for key, label in [
-        ("E_AND", "باقات اتصالات (&e)"),
+        ("E_AND", "باقات &e"),
         ("TWIST", "باقات Twist"),
     ]:
         items = packages.get(key)
@@ -468,21 +900,17 @@ async def get_twist_rewards(user_id: int, session: dict) -> dict:
     }
 
 
-from datetime import datetime
-
-
-async def get_twist_history(user_id: int, session: dict) -> list:
-    headers = _build_auth_headers(session)
-    headers["X-App-OS"] = "ANDROID"
-    headers["X-App-Version"] = "4.39.0"
-
-    response = await get_client(user_id).get(
+async def get_twist_history(user_id: int, session: dict, account_id: int | None = None) -> list:
+    response, data = await _request_with_refresh(
+        user_id,
+        session,
+        "GET",
         "user/loyalty/history",
-        headers=headers,
+        headers={"X-App-OS": "ANDROID", "X-App-Version": "4.39.0"},
+        account_id=account_id,
     )
-    response.raise_for_status()
+    _ensure_ok(response, data)
 
-    data = response.json()
     if not isinstance(data, dict):
         raise ValueError("استجابة سجل العمليات غير متوقعة من Twist.")
 
@@ -499,21 +927,23 @@ async def get_twist_history(user_id: int, session: dict) -> list:
         description = _clean_html(
             str(item.get("description") or item.get("type") or "عملية كوينز")
         )
-
-        try:
-            amount = int(item.get("amount") or 0)
-        except (TypeError, ValueError):
-            amount = 0
-
+        amount = _safe_int(item.get("amount"), 0)
         direction = str(item.get("direction") or "").strip().upper()
         raw_date = item.get("date")
         date_str = ""
 
-        if isinstance(raw_date, (int, float)) and raw_date > 0:
+        if (
+            not isinstance(raw_date, bool)
+            and isinstance(raw_date, (int, float))
+            and raw_date > 0
+        ):
             timestamp = raw_date / 1000 if raw_date > 1e11 else raw_date
-            date_str = datetime.fromtimestamp(timestamp).strftime(
-                "%Y-%m-%d %H:%M"
-            )
+            try:
+                date_str = datetime.fromtimestamp(timestamp).strftime(
+                    "%Y-%m-%d %H:%M"
+                )
+            except (OverflowError, OSError, ValueError):
+                date_str = ""
 
         history_items.append({
             "description": description,
@@ -523,7 +953,6 @@ async def get_twist_history(user_id: int, session: dict) -> list:
         })
 
     return history_items
-
 
 
 def _log_operation_response(endpoint: str, response, data):
@@ -540,7 +969,7 @@ def _log_operation_response(endpoint: str, response, data):
     app_status = None
     if isinstance(header, dict):
         value = header.get("statusCode")
-        if isinstance(value, (int, float)):
+        if not isinstance(value, bool) and isinstance(value, (int, float)):
             app_status = str(value)
         elif isinstance(value, str) and value.isdigit():
             app_status = value[:12]
@@ -558,6 +987,11 @@ def _log_operation_response(endpoint: str, response, data):
                     denial_hint = True
                     break
 
+    if response.is_error:
+        logger.error(
+            "Twist API error | HTTP=%s | endpoint=%s",
+            response.status_code, endpoint
+        )
     logger.info(
         "Twist operation diagnostic | endpoint=%s | HTTP=%s | "
         "JSON=%s | keys=%s | header_keys=%s | app_status=%s | "
@@ -571,47 +1005,82 @@ def _log_operation_response(endpoint: str, response, data):
         denial_hint,
     )
 
-async def execute_twist_task(user_id: int, session: dict, task_id: str, deep_link: str | None = None) -> dict:
+
+def _extract_deeplink_id(link_str: str, marker: str) -> str:
+    raw = link_str.split(marker, 1)[-1]
+    return raw.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].strip()
+
+
+async def execute_twist_task(
+    user_id: int,
+    session: dict,
+    task_id: str,
+    deep_link: str | None = None,
+    account_id: int | None = None,
+) -> dict:
     clean_id = str(task_id or "").strip()
-    if not clean_id:
+    if not _is_valid_path_segment(clean_id):
         return {"ok": False, "message": "معرّف المهمة غير صالح."}
 
     payload = {}
-    if deep_link and "/artist/" in str(deep_link):
-        artist_part = str(deep_link).split("/artist/")[-1].split("/")[0].strip()
-        if artist_part.isdigit():
-            payload = {"artistId": int(artist_part), "id": int(artist_part)}
+    link_str = str(deep_link or "")
+    if "/artist/" in link_str:
+        val = _extract_deeplink_id(link_str, "/artist/")
+        if val.isdigit():
+            payload = {"artistId": int(val), "id": int(val)}
+    elif "/playlist/" in link_str:
+        val = _extract_deeplink_id(link_str, "/playlist/")
+        if val.isdigit():
+            payload = {"playlistId": int(val), "id": int(val)}
+    elif "/radioLive/" in link_str:
+        val = _extract_deeplink_id(link_str, "/radioLive/")
+        if val.isdigit():
+            payload = {"radioId": int(val), "stationId": int(val), "id": int(val)}
+    elif "/radio/" in link_str:
+        val = _extract_deeplink_id(link_str, "/radio/")
+        if val.isdigit():
+            payload = {"radioId": int(val), "stationId": int(val), "id": int(val)}
 
-    headers = _build_auth_headers(session)
-    headers["X-App-OS"] = "ANDROID"
-    headers["X-App-Version"] = "4.39.0"
-
-    response = await get_client(user_id).post(
-        f"loyalty/action/{clean_id}",
-        headers=headers,
-        json=payload,
+    encoded_id = quote(clean_id, safe="")
+    endpoint = f"loyalty/action/{encoded_id}"
+    response, data = await _request_with_refresh(
+        user_id,
+        session,
+        "POST",
+        endpoint,
+        headers={"X-App-OS": "ANDROID", "X-App-Version": "4.39.0"},
+        json_payload=payload,
+        account_id=account_id,
     )
 
-    try:
-        data = response.json()
-    except ValueError:
-        data = {"_non_json": True}
-
-    _log_operation_response(
-        f"loyalty/action/{clean_id}", response, data
-    )
+    _log_operation_response(endpoint, response, data)
 
     if response.is_error:
-        msg = None
-        if isinstance(data, dict):
-            msg = data.get("message") or data.get("error")
+        msg = _body_hint(data)
         return {
             "ok": False,
             "status_code": response.status_code,
-            "message": str(msg or f"فشل الطلب (HTTP {response.status_code})"),
+            "message": msg or f"فشل الطلب (HTTP {response.status_code})",
             "retry_after": response.headers.get("Retry-After"),
             "data": data,
         }
+
+    if isinstance(data, dict):
+        inner_codes = [str(data.get("statusCode") or ""), str(data.get("code") or "")]
+        if isinstance(data.get("fault"), dict):
+            inner_codes.append(str(data["fault"].get("code") or ""))
+            inner_codes.append(str(data["fault"].get("baseCode") or ""))
+        if isinstance(data.get("responseHeader"), dict):
+            inner_codes.append(str(data["responseHeader"].get("statusCode") or ""))
+        hint_low = _body_hint(data).casefold()
+        if "429" in inner_codes or "too many" in hint_low or "rate limit" in hint_low:
+            return {
+                "ok": False,
+                "status_code": 429,
+                "message": _body_hint(data) or "حد الطلبات (429)",
+                "retry_after": response.headers.get("Retry-After") or data.get("retryAfter"),
+                "data": data,
+            }
 
     return {
         "ok": True,
@@ -621,36 +1090,72 @@ async def execute_twist_task(user_id: int, session: dict, task_id: str, deep_lin
     }
 
 
-async def redeem_twist_reward(user_id: int, session: dict, package_id: str) -> dict:
+async def probe_endpoint(
+    user_id: int,
+    session: dict,
+    path: str,
+    payload: dict | None = None,
+    account_id: int | None = None,
+) -> dict:
+    """Debug probe: POST an arbitrary API path and return the raw response."""
+    clean_path = str(path or "").strip().lstrip("/")
+    if not clean_path or "://" in clean_path or ".." in clean_path:
+        raise ValueError("مسار الـ API غير صالح.")
+
+    response, data = await _request_with_refresh(
+        user_id,
+        session,
+        "POST",
+        clean_path,
+        json_payload=payload or {},
+        account_id=account_id,
+    )
+    return {"status": response.status_code, "data": data}
+
+
+async def get_twist_profile(user_id: int, session: dict, account_id: int | None = None) -> dict:
+    """Read-only probe: register/getProfile."""
+    response, data = await _request_with_refresh(
+        user_id,
+        session,
+        "POST",
+        "register/getProfile",
+        json_payload={},
+        account_id=account_id,
+    )
+    return {"status": response.status_code, "data": data}
+
+
+async def redeem_twist_reward(
+    user_id: int,
+    session: dict,
+    package_id: str,
+    account_id: int | None = None,
+) -> dict:
     clean_id = str(package_id or "").strip()
-    if not clean_id:
+    if not _is_valid_path_segment(clean_id):
         return {"ok": False, "message": "معرّف الباقة غير صالح."}
 
-    headers = _build_auth_headers(session)
-    headers["X-App-OS"] = "ANDROID"
-    headers["X-App-Version"] = "4.39.0"
-
-    response = await get_client(user_id).post(
-        f"loyalty/redeem/{clean_id}",
-        headers=headers,
-        json={},
+    encoded_id = quote(clean_id, safe="")
+    endpoint = f"loyalty/redeem/{encoded_id}"
+    response, data = await _request_with_refresh(
+        user_id,
+        session,
+        "POST",
+        endpoint,
+        headers={"X-App-OS": "ANDROID", "X-App-Version": "4.39.0"},
+        json_payload={},
+        account_id=account_id,
     )
 
-    try:
-        data = response.json()
-    except ValueError:
-        data = {"_non_json": True}
-
-    _log_operation_response(
-        f"loyalty/redeem/{clean_id}", response, data
-    )
+    _log_operation_response(endpoint, response, data)
 
     if response.is_error:
-        msg = data.get("message") or data.get("error") if isinstance(data, dict) else None
+        msg = _body_hint(data)
         return {
             "ok": False,
             "status_code": response.status_code,
-            "message": str(msg or f"فشل الاستبدال (HTTP {response.status_code})"),
+            "message": msg or f"فشل الاستبدال (HTTP {response.status_code})",
             "data": data,
         }
 
@@ -663,3 +1168,26 @@ async def redeem_twist_reward(user_id: int, session: dict, package_id: str) -> d
         "code": str(code) if code else "",
         "data": data,
     }
+
+
+async def initialize_twist_profile(user_id: int, session: dict, account_id: int | None = None) -> None:
+    """Trigger initial profile & loyalty sync endpoints just like opening the official app."""
+    warmup_endpoints = [
+        "register/createProfile",
+        "register/getProfile",
+    ]
+    for idx, ep in enumerate(warmup_endpoints):
+        try:
+            await _request_with_refresh(
+                user_id,
+                session,
+                "POST",
+                ep,
+                headers={"X-App-OS": "ANDROID", "X-App-Version": "4.39.0"},
+                json_payload={},
+                account_id=account_id,
+            )
+            if idx < len(warmup_endpoints) - 1:
+                await asyncio.sleep(0.5)
+        except Exception as exc:
+            logger.debug("Warmup endpoint %s skipped/failed for user %s: %s", ep, user_id, exc)
