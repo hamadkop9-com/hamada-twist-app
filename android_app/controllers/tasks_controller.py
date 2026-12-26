@@ -1,4 +1,5 @@
 import asyncio
+import json
 import random
 import flet as ft
 
@@ -65,6 +66,13 @@ class TasksController:
                     if isinstance(t, dict):
                         queue.append(t)
 
+            if queue:
+                _probe = json.dumps(queue[0].get("raw"), ensure_ascii=False)[:600]
+                self.live_list.controls.append(
+                    ft.Text(f"🔍 بيانات المهمة من Twist: {_probe}", size=10, color="#7fa6c9")
+                )
+                self.page.update()
+
             for task in queue:
                 task_id = task.get("id") or task.get("taskId")
                 if not task_id:
@@ -73,6 +81,7 @@ class TasksController:
                 repeat_count = max(1, int(task.get("repeatCount") or task.get("remaining") or 1))
                 accepted = 0
                 last_message = ""
+                last_raw = None
 
                 for step_idx in range(repeat_count):
                     total_requests += 1
@@ -82,6 +91,7 @@ class TasksController:
                         task_id,
                         deep_link=task.get("deepLink"),
                     )
+                    last_raw = res.get("data")
                     if res.get("ok"):
                         accepted += 1
                         accepted_requests += 1
@@ -98,6 +108,14 @@ class TasksController:
 
                 icon = "✅" if accepted == repeat_count else ("⚠️" if accepted > 0 else "❌")
                 line_msg = f"{icon} {title} ({accepted}/{repeat_count}) — {last_message}"
+                if last_raw is not None:
+                    self.live_list.controls.append(
+                        ft.Text(
+                            "🔍 رد السيرفر: " + json.dumps(last_raw, ensure_ascii=False)[:400],
+                            size=10,
+                            color="#7fa6c9",
+                        )
+                    )
                 self.live_list.controls.append(
                     ft.Text(
                         line_msg,

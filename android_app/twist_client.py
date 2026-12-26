@@ -151,6 +151,7 @@ class TwistMobileClient:
                     "description": f"[{sec_title}] {clean_html(str(badge.get('description') or ''))}".strip(),
                     "status": "المكافأة مستلمة" if rewarded else "في انتظار استلام المكافأة",
                     "reward": f"{coins} Coins" if coins else "حسب التفاعل",
+                    "raw": badge,
                 }
                 categorized["completed" if rewarded else "new"].append(item)
 

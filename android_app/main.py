@@ -55,7 +55,7 @@ SESSION_FIELDS = (
 )
 
 
-APP_VERSION = "0.1.6"
+APP_VERSION = "0.1.7"
 UPDATE_METADATA_URL = "https://github.com/hamadkop9-com/hamada-twist-app/releases/download/latest/update.json"
 UPDATE_RELEASE_URL = "https://github.com/hamadkop9-com/hamada-twist-app/releases/tag/latest"
 
