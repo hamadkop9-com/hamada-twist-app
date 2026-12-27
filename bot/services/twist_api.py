@@ -8,6 +8,7 @@ from datetime import datetime
 from urllib.parse import quote
 
 import httpx
+from config.settings import PROXY_URL
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +92,7 @@ def get_client(user_id: int):
             base_url=BASE_URL,
             timeout=TIMEOUT,
             headers=headers,
-            proxy=None,
+            proxy=PROXY_URL or None,
         )
         _clients[user_id] = client
     return client
