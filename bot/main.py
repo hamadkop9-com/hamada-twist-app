@@ -937,7 +937,7 @@ async def auto_stream_songs_task(update: Update, context: ContextTypes.DEFAULT_T
     _stream_running_users.add(user.id)
     _stream_stop_flags[user.id] = False
     target_milestone = 250
-    delay_seconds = 30
+    delay_seconds = 15
     sent_requests = 0
     accepted = 0
     counted = 0
