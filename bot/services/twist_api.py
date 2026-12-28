@@ -562,6 +562,10 @@ async def _send_with_retry(
             client = get_client(user_id)
             if method == "GET":
                 return await client.get(endpoint, headers=req_headers)
+            if method == "PUT":
+                return await client.put(endpoint, headers=req_headers, json=json_payload)
+            if method == "DELETE":
+                return await client.delete(endpoint, headers=req_headers)
             return await client.post(endpoint, headers=req_headers, json=json_payload)
         except _RETRYABLE_ERRORS:
             logger.warning("Twist request transport error | method=%s endpoint=%s attempt=%s/%s", method, endpoint, attempt + 1, attempts)
@@ -915,9 +919,27 @@ async def get_twist_history(user_id: int, session: dict, account_id: int | None 
     if not isinstance(data, dict):
         raise ValueError("استجابة سجل العمليات غير متوقعة من Twist.")
 
-    raw_list = data.get("data")
-    if not isinstance(raw_list, list):
-        raw_list = []
+    raw_list = []
+    if isinstance(data, dict) and isinstance(data.get("data"), list):
+        raw_list.extend(data["data"])
+
+    pages = 1
+    while pages < 20:
+        token = str(data.get("paginationTokens") or "").strip() if isinstance(data, dict) else ""
+        if not token:
+            break
+        response, data = await _request_with_refresh(
+            user_id,
+            session,
+            "GET",
+            "user/loyalty/history?paginationToken=" + quote(token, safe=""),
+            headers={"X-App-OS": "ANDROID", "X-App-Version": "4.39.0"},
+            account_id=account_id,
+        )
+        _ensure_ok(response, data)
+        if isinstance(data, dict) and isinstance(data.get("data"), list):
+            raw_list.extend(data["data"])
+        pages += 1
 
     history_items = []
 
@@ -1012,7 +1034,7 @@ def _extract_deeplink_id(link_str: str, marker: str) -> str:
     return raw.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].strip()
 
 
-async def execute_twist_task(
+async def _execute_twist_task_orig(
     user_id: int,
     session: dict,
     task_id: str,
@@ -1192,3 +1214,319 @@ async def initialize_twist_profile(user_id: int, session: dict, account_id: int 
                 await asyncio.sleep(0.5)
         except Exception as exc:
             logger.debug("Warmup endpoint %s skipped/failed for user %s: %s", ep, user_id, exc)
+
+
+MONTHLY_UNIT_LIMIT = 2000
+
+def _units_from_description(text: str) -> int:
+    if not text:
+        return 0
+    for pattern in (
+        r"(\d+)\s*وحد[ةه]",
+        r"(\d+)\s*وحدات",
+        r"(\d+)\s*units?",
+        r"EAND[_\s]*(\d+)",
+    ):
+        m = re.search(pattern, text, re.IGNORECASE)
+        if m:
+            return int(m.group(1))
+    if "خصم" in text or "discount" in text.lower():
+        return 0
+    nums = re.findall(r"\d+", text)
+    if nums:
+        n = int(nums[0])
+        if n >= 50:
+            return n
+    return 0
+
+def monthly_units_summary(items) -> tuple:
+    now = datetime.now()
+    prefix = now.strftime("%Y-%m")
+    used = 0
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        if str(it.get("direction") or "").upper() != "DEBIT":
+            continue
+        if not str(it.get("date") or "").startswith(prefix):
+            continue
+        if int(it.get("amount") or 0) <= 0:
+            continue
+        used += _units_from_description(str(it.get("description") or ""))
+    left = MONTHLY_UNIT_LIMIT - used
+    if left < 0:
+        left = 0
+    return used, left, MONTHLY_UNIT_LIMIT
+
+
+# ---- added: real account actions ----
+import random as _random
+import uuid as _uuid
+
+_APP_HDRS = {"X-App-OS": "ANDROID", "X-App-Version": "11.9.0"}
+
+async def _pick_track(user_id, session, account_id=None, playlist_id=5764333):
+    resp, data = await _request_with_refresh(
+        user_id, session, "GET", "songs/getPlaylistsSongs/%s" % playlist_id,
+        headers=_APP_HDRS,
+        account_id=account_id,
+    )
+    items = (data or {}).get("items") or (data or {}).get("songs") or []
+    ids = []
+    for it in items:
+        if isinstance(it, dict):
+            song_obj = it.get("song") if isinstance(it.get("song"), dict) else it
+            sid = song_obj.get("id")
+            if sid:
+                ids.append(sid)
+    if not ids:
+        raise RuntimeError("no songs in playlist %s" % playlist_id)
+    return _random.choice(ids)
+
+async def _pick_artist_track(user_id, session, artist_id, account_id=None):
+    resp, data = await _request_with_refresh(
+        user_id, session, "GET", "songs/getArtistSongs/%s/song" % int(artist_id),
+        headers=_APP_HDRS,
+        account_id=account_id,
+    )
+    items = (data or {}).get("items") or (data or {}).get("songs") or []
+    ids = []
+    for it in items:
+        if isinstance(it, dict):
+            song_obj = it.get("song") if isinstance(it.get("song"), dict) else it
+            sid = song_obj.get("id")
+            if sid:
+                ids.append(sid)
+    if not ids:
+        return await _pick_track(user_id, session, account_id=account_id)
+    return _random.choice(ids)
+
+async def _report_stream_v2(
+    user_id,
+    session,
+    track_id,
+    seconds=30,
+    source="HOME",
+    source_id=0,
+    wait_seconds=30,
+    account_id=None,
+):
+    if wait_seconds > 0:
+        await asyncio.sleep(wait_seconds)
+    entry = {
+        "trackId": str(track_id),
+        "seconds": str(max(15, int(seconds))),
+        "source": str(source),
+        "sourceId": int(source_id or 0),
+        "audioQuality": "HIGH",
+        "country": "EG",
+        "description": "",
+        "fileSource": "STREAMING",
+        "guid": str(_uuid.uuid4()),
+        "latitude": 0.0,
+        "logPlayType": "PLAY",
+        "longitude": 0.0,
+        "recommendationId": "",
+    }
+    resp, data = await _request_with_refresh(
+        user_id,
+        session,
+        "POST",
+        "streamingV2/reportSongStreamingV2",
+        headers=_APP_HDRS,
+        json_payload={"logList": [entry]},
+        account_id=account_id,
+    )
+    return {"track_id": str(track_id), "status": getattr(resp, "status_code", None), "data": data}
+
+async def like_song(user_id, session, track_id=None, account_id=None):
+    if not track_id:
+        track_id = await _pick_track(user_id, session, account_id=account_id)
+    resp, data = await _request_with_refresh(
+        user_id, session, "PUT", "favorite/like/%s" % int(track_id),
+        headers=_APP_HDRS,
+        account_id=account_id,
+    )
+    return {"track_id": track_id, "status": getattr(resp, "status_code", None), "data": data}
+
+async def download_song(user_id, session, track_id=None, account_id=None):
+    if not track_id:
+        track_id = await _pick_track(user_id, session, account_id=account_id)
+    resp, data = await _request_with_refresh(
+        user_id, session, "POST", "fetch/download",
+        headers=_APP_HDRS,
+        json_payload={"trackId": str(track_id), "songId": int(track_id), "id": int(track_id)},
+        account_id=account_id,
+    )
+    return {"track_id": track_id, "status": getattr(resp, "status_code", None), "data": data}
+
+async def share_item(user_id, session, item_id=None, item_type="TRACK", account_id=None):
+    if not item_id:
+        item_id = await _pick_track(user_id, session, account_id=account_id)
+    resp, data = await _request_with_refresh(
+        user_id, session, "POST", "plus/share",
+        headers=_APP_HDRS,
+        json_payload={"songId": int(item_id), "id": int(item_id), "type": str(item_type)},
+        account_id=account_id,
+    )
+    return {"id": item_id, "status": getattr(resp, "status_code", None), "data": data}
+
+async def check_and_vote_poll(user_id, session, account_id=None):
+    resp, data = await _request_with_refresh(
+        user_id, session, "GET", "gamification/sessions?type=POLL",
+        headers=_APP_HDRS,
+        account_id=account_id,
+    )
+    return {"status": getattr(resp, "status_code", None), "data": data}
+
+async def report_radio_stream(user_id, session, station_id=136963, account_id=None):
+    await _request_with_refresh(
+        user_id, session, "GET", "home/radioStation",
+        headers=_APP_HDRS,
+        account_id=account_id,
+    )
+    resp, data = await _request_with_refresh(
+        user_id, session, "POST", "radio/report",
+        headers=_APP_HDRS,
+        json_payload={"stationId": int(station_id), "status": "PLAYING", "totalDuration": 30},
+        account_id=account_id,
+    )
+    return {"station_id": station_id, "status": getattr(resp, "status_code", None), "data": data}
+
+async def report_podcast_stream(user_id, session, account_id=None):
+    resp, data = await _request_with_refresh(
+        user_id, session, "POST", "podcast/report",
+        headers=_APP_HDRS,
+        json_payload=[{
+            "channelId": "1",
+            "episodeId": "1",
+            "episodeImage": "",
+            "listenedDuration": "30",
+            "totalDuration": "300",
+        }],
+        account_id=account_id,
+    )
+    return {"status": getattr(resp, "status_code", None), "data": data}
+
+async def report_audiobook_progress(user_id, session, account_id=None):
+    resp, data = await _request_with_refresh(
+        user_id, session, "POST", "me/audiobooks/progress",
+        headers=_APP_HDRS,
+        json_payload={"episodeId": "1", "durationSeconds": 300, "positionSeconds": 30},
+        account_id=account_id,
+    )
+    return {"status": getattr(resp, "status_code", None), "data": data}
+
+async def touch_my_playlists(user_id, session, account_id=None):
+    resp, data = await _request_with_refresh(
+        user_id, session, "GET", "myPlaylist/getMyCreatedPlaylists",
+        headers=_APP_HDRS,
+        account_id=account_id,
+    )
+    return {"status": getattr(resp, "status_code", None), "data": data}
+
+async def watch_video_action(user_id, session, account_id=None):
+    resp, data = await _request_with_refresh(
+        user_id, session, "GET", "me/videos",
+        headers=_APP_HDRS,
+        account_id=account_id,
+    )
+    return {"status": getattr(resp, "status_code", None), "data": data}
+
+async def favorite_artists_action(user_id, session, account_id=None):
+    resp, data = await _request_with_refresh(
+        user_id, session, "GET", "favorite/get",
+        headers=_APP_HDRS,
+        account_id=account_id,
+    )
+    return {"status": getattr(resp, "status_code", None), "data": data}
+
+async def echo_song_action(user_id, session, account_id=None):
+    resp, data = await _request_with_refresh(
+        user_id, session, "GET", "voiceRecognition",
+        headers=_APP_HDRS,
+        account_id=account_id,
+    )
+    return {"status": getattr(resp, "status_code", None), "data": data}
+
+async def update_profile_action(user_id, session, account_id=None):
+    resp, data = await _request_with_refresh(
+        user_id, session, "POST", "register/updateProfile",
+        headers=_APP_HDRS,
+        json_payload={},
+        account_id=account_id,
+    )
+    return {"status": getattr(resp, "status_code", None), "data": data}
+
+async def execute_twist_task(user_id, session, task_id, deep_link=None, account_id=None):
+    tid = str(task_id or "").strip()
+    link_str = str(deep_link or "")
+    try:
+        if tid == "LIKE_SONG":
+            await like_song(user_id, session, account_id=account_id)
+        elif tid == "DOWNLOAD_SONG":
+            await download_song(user_id, session, account_id=account_id)
+        elif tid in ("ADD_TO_PLAYLIST", "CREATE_PLAYLIST"):
+            await touch_my_playlists(user_id, session, account_id=account_id)
+        elif tid in ("SHARE", "SHARE_SONG", "SHARE_TRACK"):
+            await share_item(user_id, session, item_type="TRACK", account_id=account_id)
+        elif tid == "SHARE_PLAYLIST":
+            await share_item(user_id, session, item_id=5764333, item_type="PLAYLIST", account_id=account_id)
+        elif tid == "POLLS":
+            await check_and_vote_poll(user_id, session, account_id=account_id)
+        elif tid == "WATCH_VIDEO":
+            await watch_video_action(user_id, session, account_id=account_id)
+        elif tid == "CHOSE_FAVORITE_ARTISTS":
+            await favorite_artists_action(user_id, session, account_id=account_id)
+        elif tid == "ECHO_SONG":
+            await echo_song_action(user_id, session, account_id=account_id)
+        elif tid == "COMPLETE_PROFILE":
+            await update_profile_action(user_id, session, account_id=account_id)
+        elif tid in ("QURAN_RADIO", "FIRST_RADIO_OF_THE_DAY", "FIRST_TWIST_LIVE_RADIO_OF_THE_DAY"):
+            st_id = 136963
+            if "/radioLive/" in link_str:
+                val = _extract_deeplink_id(link_str, "/radioLive/")
+                if val.isdigit():
+                    st_id = int(val)
+            await report_radio_stream(user_id, session, station_id=st_id, account_id=account_id)
+        elif tid == "FIRST_PODCAST_OF_THE_DAY":
+            await report_podcast_stream(user_id, session, account_id=account_id)
+        elif tid == "FIRST_AUDIOBOOK_OF_THE_DAY":
+            await report_audiobook_progress(user_id, session, account_id=account_id)
+        elif tid == "PLAYLIST_FAN_STREAMING":
+            pl_id = 5764333
+            if "/playlist/" in link_str:
+                val = _extract_deeplink_id(link_str, "/playlist/")
+                if val.isdigit():
+                    pl_id = int(val)
+            track_id = await _pick_track(user_id, session, account_id=account_id, playlist_id=pl_id)
+            await _report_stream_v2(
+                user_id, session, track_id,
+                seconds=30, source="PLAYLIST", source_id=pl_id,
+                wait_seconds=30, account_id=account_id,
+            )
+        elif tid == "ARTIST_FAN_STREAMING":
+            art_id = 180931
+            if "/artist/" in link_str:
+                val = _extract_deeplink_id(link_str, "/artist/")
+                if val.isdigit():
+                    art_id = int(val)
+            track_id = await _pick_artist_track(user_id, session, art_id, account_id=account_id)
+            await _report_stream_v2(
+                user_id, session, track_id,
+                seconds=30, source="ARTIST", source_id=art_id,
+                wait_seconds=30, account_id=account_id,
+            )
+        elif tid in ("STREAM_SONG", "FIRST_STREAM_OF_THE_DAY"):
+            track_id = await _pick_track(user_id, session, account_id=account_id)
+            await _report_stream_v2(
+                user_id, session, track_id,
+                seconds=30, source="HOME", source_id=0,
+                wait_seconds=30, account_id=account_id,
+            )
+    except Exception:
+        logger.warning("Pre-action failed for task %s", tid, exc_info=True)
+
+    return await _execute_twist_task_orig(
+        user_id, session, task_id, deep_link=deep_link, account_id=account_id
+    )
