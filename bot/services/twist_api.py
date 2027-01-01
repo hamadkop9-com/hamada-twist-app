@@ -383,6 +383,7 @@ def _ensure_ok(response, data):
     if not response.is_error:
         return
     hint = _body_hint(data)
+    _refresh_log(None, "api error | HTTP=%s | %s" % (response.status_code, hint[:300]))
     msg = "HTTP %s" % response.status_code
     if response.status_code in (401, 403):
         msg += " - التوكن انتهى أو الحساب مش مفعل. سجل دخول من زر دخول برقم الهاتف"
@@ -498,16 +499,19 @@ async def refresh_twist_session(
         return None
     initial_refresh = str(session.get("refreshToken") or "").strip()
     if not initial_refresh:
-        logger.info("Twist refresh skipped: missing refreshToken for user %s", user_id)
+        _refresh_log(user_id, "skipped: session has no refreshToken")
         return None
 
     lock = _get_refresh_lock(int(user_id))
     async with lock:
+        previous = _LAST_REFRESH.get(int(user_id))
+        if previous and previous.get("from") == initial_refresh and previous.get("session"):
+            _refresh_log(user_id, "reused the session another task just refreshed")
+            return dict(previous["session"])
+
         current_refresh = str(session.get("refreshToken") or "").strip()
         if not current_refresh:
             return None
-        if current_refresh != initial_refresh and session.get("token"):
-            return dict(session)
 
         req_headers = _build_refresh_headers(int(user_id), session)
         payload = {"refresh_token": current_refresh, "grant_type": "token"}
@@ -516,35 +520,38 @@ async def refresh_twist_session(
             client = get_client(int(user_id))
             response = await client.post("mondia/getToken", headers=req_headers, json=payload)
         except Exception as exc:
-            logger.warning("Twist refresh transport failure | user=%s | error=%s", user_id, type(exc).__name__)
+            _refresh_log(user_id, "transport failure: %s" % type(exc).__name__)
             await close_client(int(user_id))
             return None
 
         if response.is_error:
-            logger.warning("Twist refresh rejected | user=%s | HTTP=%s", user_id, response.status_code)
+            _refresh_log(user_id, "rejected | HTTP=%s | %s" % (response.status_code, (response.text or "")[:200]))
             return None
 
         try:
             data = response.json() if response.content else {}
         except ValueError:
-            logger.warning("Twist refresh returned non-JSON body | user=%s", user_id)
+            _refresh_log(user_id, "non-JSON refresh body")
             return None
 
         updated = _extract_refreshed_tokens(data, response, session)
         if not updated:
-            logger.warning("Twist refresh response missing expected token fields | user=%s", user_id)
+            keys = ",".join(sorted(k for k in data if isinstance(k, str)))[:200]
+            _refresh_log(user_id, "no usable token fields | keys=%s" % keys)
             return None
 
         try:
             persisted = _persist_refreshed_session(int(user_id), account_id, updated)
             if not persisted:
-                logger.warning("Twist refresh succeeded but DB update returned False | user=%s", user_id)
+                _refresh_log(user_id, "refreshed but DB update returned False")
         except Exception as exc:
-            logger.error("Failed to persist refreshed Twist session | user=%s | error=%s", user_id, type(exc).__name__)
+            _refresh_log(user_id, "persist failed: %s" % type(exc).__name__)
             return None
 
+        _LAST_REFRESH[int(user_id)] = {"from": initial_refresh, "session": dict(updated)}
         _refresh_unsupported_users.discard(int(user_id))
-        logger.info("Twist session refreshed successfully | user=%s", user_id)
+        got = ",".join(sorted(k for k in updated if k in ("token", "accessToken", "refreshToken", "tgToken", "tgRefreshToken")))
+        _refresh_log(user_id, "refreshed ok | fields=%s" % got)
         return updated
 
 
@@ -576,10 +583,25 @@ async def _send_with_retry(
     raise RuntimeError("Twist request failed without a response")
 
 
+_LAST_REFRESH: dict[int, dict] = {}
+
+def _refresh_log(user_id, message: str) -> None:
+    """Append one diagnostic line to twist_refresh.log. Never writes token values."""
+    try:
+        import datetime as _dt
+        from pathlib import Path as _Path
+        path = _Path.home() / "Hamada-Twist" / "twist_refresh.log"
+        stamp = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        who = "user=-" if user_id is None else "user=%s" % user_id
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write("%s | %s | %s\n" % (stamp, who, message))
+    except Exception:
+        pass
+
 def _can_auto_replay_after_refresh(method: str, endpoint: str) -> bool:
-    if method.upper() == "GET":
-        return True
-    return str(endpoint or "").strip().lstrip("/") in _SAFE_RETRY_POST_ENDPOINTS
+    # A request rejected by the auth check never executed, so replaying it after a
+    # successful refresh is safe for any method, POST included.
+    return True
 
 
 async def _request_with_refresh(
@@ -1308,7 +1330,7 @@ async def _report_stream_v2(
     seconds=30,
     source="HOME",
     source_id=0,
-    wait_seconds=30,
+    wait_seconds=3,
     account_id=None,
 ):
     if wait_seconds > 0:
@@ -1334,7 +1356,14 @@ async def _report_stream_v2(
         "POST",
         "streamingV2/reportSongStreamingV2",
         headers=_APP_HDRS,
-        json_payload={"logList": [entry]},
+        json_payload={
+            "logList": [
+                {
+                    "dateTime": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.000"),
+                    "log": entry,
+                }
+            ]
+        },
         account_id=account_id,
     )
     return {"track_id": str(track_id), "status": getattr(resp, "status_code", None), "data": data}
@@ -1482,6 +1511,8 @@ async def execute_twist_task(user_id, session, task_id, deep_link=None, account_
             await echo_song_action(user_id, session, account_id=account_id)
         elif tid == "COMPLETE_PROFILE":
             await update_profile_action(user_id, session, account_id=account_id)
+        elif tid == "SIGNUP":
+            await initialize_twist_profile(user_id, session, account_id=account_id)
         elif tid in ("QURAN_RADIO", "FIRST_RADIO_OF_THE_DAY", "FIRST_TWIST_LIVE_RADIO_OF_THE_DAY"):
             st_id = 136963
             if "/radioLive/" in link_str:
@@ -1503,7 +1534,7 @@ async def execute_twist_task(user_id, session, task_id, deep_link=None, account_
             await _report_stream_v2(
                 user_id, session, track_id,
                 seconds=30, source="PLAYLIST", source_id=pl_id,
-                wait_seconds=30, account_id=account_id,
+                wait_seconds=3, account_id=account_id,
             )
         elif tid == "ARTIST_FAN_STREAMING":
             art_id = 180931
@@ -1515,14 +1546,14 @@ async def execute_twist_task(user_id, session, task_id, deep_link=None, account_
             await _report_stream_v2(
                 user_id, session, track_id,
                 seconds=30, source="ARTIST", source_id=art_id,
-                wait_seconds=30, account_id=account_id,
+                wait_seconds=3, account_id=account_id,
             )
         elif tid in ("STREAM_SONG", "FIRST_STREAM_OF_THE_DAY"):
             track_id = await _pick_track(user_id, session, account_id=account_id)
             await _report_stream_v2(
                 user_id, session, track_id,
                 seconds=30, source="HOME", source_id=0,
-                wait_seconds=30, account_id=account_id,
+                wait_seconds=0, account_id=account_id,
             )
     except Exception:
         logger.warning("Pre-action failed for task %s", tid, exc_info=True)

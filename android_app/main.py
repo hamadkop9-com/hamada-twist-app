@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import flet as ft
 import flet_secure_storage as fss
+import flet_notifications as ftn
 import httpx
 import sys
 _APP_DIR = str(Path(__file__).resolve().parent)
@@ -70,6 +71,25 @@ def response_status(data):
         return str(header.get("statusCode", ""))
     return ""
 
+
+_notifications = None
+
+async def _start_background_service(page: ft.Page):
+    """Keep the app alive in the background with a foreground service."""
+    global _notifications
+    try:
+        if _notifications is None:
+            _notifications = ftn.Notifications()
+        await _notifications.request_permissions()
+        await _notifications.start_foreground_service(
+            1,
+            title="Hamada Twist",
+            body="المهام شغالة في الخلفية",
+            service_types=[ftn.AndroidForegroundServiceType.DATA_SYNC],
+        )
+        print("foreground service started")
+    except Exception as exc:
+        print("foreground service failed:", type(exc).__name__, exc)
 
 def main(page: ft.Page):
     secure_storage = fss.SecureStorage()
@@ -1095,5 +1115,6 @@ def main(page: ft.Page):
     page.on_app_lifecycle_state_change = _on_app_lifecycle_change
     page.run_task(_idle_timeout_monitor)
     page.run_task(init_app)
+    page.run_task(_start_background_service)
 if __name__ == "__main__":
     ft.run(main, assets_dir="assets")

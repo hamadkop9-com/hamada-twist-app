@@ -7,6 +7,7 @@ dependencies = [
     "flet==1.1.4",
     "httpx>=0.27.0",
     "flet-secure-storage>=1.1.4",
+    "flet-notifications==1.1.4",
 ]
 
 [tool.flet]
@@ -17,3 +18,10 @@ product = "Hamada Twist"
 "android.permission.INTERNET" = true
 "android.permission.ACCESS_NETWORK_STATE" = true
 "android.permission.CHANGE_NETWORK_STATE" = true
+"android.permission.FOREGROUND_SERVICE" = true
+"android.permission.FOREGROUND_SERVICE_DATA_SYNC" = true
+"android.permission.POST_NOTIFICATIONS" = true
+
+[tool.flet.android.service."com.dexterous.flutterlocalnotifications.ForegroundService"]
+exported = false
+foregroundServiceType = "dataSync"

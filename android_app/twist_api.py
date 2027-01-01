@@ -784,14 +784,46 @@ async def refresh_session(user_id: int, session: dict) -> bool:
     logger.info("Twist session refreshed")
     return True
 
+def _apk_refresh_log(message: str) -> None:
+    try:
+        import datetime as _dt
+        from pathlib import Path as _Path
+        path = _Path.home() / "Hamada-Twist" / "apk_refresh.log"
+        stamp = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write("%s | %s\n" % (stamp, message))
+    except Exception:
+        pass
+
+def _exc_status_code(exc):
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    try:
+        return int(status) if status is not None else None
+    except (TypeError, ValueError):
+        return None
+
+def _looks_like_auth_failure(exc) -> bool:
+    text = str(exc or "").casefold()
+    for needle in ("401", "403", "unauthorized", "token expired", "invalid token", "access denied", "session expired"):
+        if needle in text:
+            return True
+    return False
+
 def _with_refresh(fn):
     async def wrapper(user_id, session, *args, **kwargs):
         try:
             return await fn(user_id, session, *args, **kwargs)
         except Exception as exc:
-            if getattr(exc, "status_code", None) in (401, 403) and isinstance(session, dict):
+            status = _exc_status_code(exc)
+            is_auth = status in (401, 403) or (status is None and _looks_like_auth_failure(exc))
+            if is_auth and isinstance(session, dict):
+                _apk_refresh_log("auth failure | status=%s | %s" % (status, str(exc)[:200]))
                 if await refresh_session(user_id, session):
+                    _apk_refresh_log("refreshed, retrying %s" % getattr(fn, "__name__", "?"))
                     return await fn(user_id, session, *args, **kwargs)
+                _apk_refresh_log("refresh failed, giving up on this call")
             raise
 
     wrapper.__name__ = getattr(fn, "__name__", "wrapped")
