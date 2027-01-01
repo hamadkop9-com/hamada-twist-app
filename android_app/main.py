@@ -74,7 +74,7 @@ def response_status(data):
 
 _notifications = None
 
-async def _start_background_service(page: ft.Page):
+async def _start_background_service():
     """Keep the app alive in the background with a foreground service."""
     global _notifications
     try:
